@@ -1,6 +1,6 @@
 [build-system]
 requires = ["setuptools>=68", "wheel"]
-build-backend = "setuptools.backends._legacy:_Backend"
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "precheck-agent"
@@ -8,12 +8,13 @@ version = "0.1.0"
 description = "课程设计提交包预检 Agent —— 自动检查交付质量，可自动修复，支持审批与回滚"
 readme = "README.md"
 requires-python = ">=3.10"
-authors = [{ name = "杨陈宏" }]
+authors = [{ name = "杨陈宏", email = "chenhongyang@example.com" }]
 dependencies = [
     "openai>=1.0",
     "mcp>=1.0",
     "fastapi>=0.110",
     "uvicorn>=0.27",
+    "python-multipart>=0.0.9",
     "typer>=0.9",
     "rich>=13.7",
     "pydantic>=2.0",
@@ -25,6 +26,9 @@ dependencies = [
 
 [project.scripts]
 precheck = "precheck.cli:app"
+
+[tool.setuptools.package-dir]
+"" = "src"
 
 [tool.setuptools.packages.find]
 where = ["src"]

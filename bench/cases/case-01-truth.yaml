@@ -1,0 +1,18 @@
+description: 轻度缺陷：缺 README + 报告缺 4 个章节 + requirements 空 + 文件名无学号
+expected_defect_count: 5
+defects:
+- rule: R01
+  severity: critical
+  desc: 根目录缺少 README.md
+- rule: R03
+  severity: warning
+  desc: requirements.txt 为空
+- rule: R06
+  severity: warning
+  desc: 报告文件名不含学号（应为 学号_姓名_xxx.docx）
+- rule: R07
+  severity: critical
+  desc: 报告缺实验原理章节
+- rule: R10
+  severity: critical
+  desc: 报告缺结果分析章节

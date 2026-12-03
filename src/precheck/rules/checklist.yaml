@@ -1,0 +1,90 @@
+# 规则清单 v0.2 — 对齐真值后最终版
+# severity: critical / warning / suggestion
+# check_type: deterministic（规则引擎，零误报）/ semantic（LLM，有置信度）
+
+rules:
+  # ===== 文件结构类（deterministic） =====
+  - id: R01
+    severity: critical
+    check_type: deterministic
+    desc: "根目录存在 README.md"
+    check: "file_exists"
+    target: "README.md"
+
+  - id: R02
+    severity: critical
+    check_type: semantic
+    desc: "README 包含'运行方法'或等效章节"
+    check: "section_exists"
+    target: "README.md"
+    keyword: "运行|run|使用方法|how to run"
+
+  - id: R03
+    severity: warning
+    check_type: deterministic
+    desc: "requirements.txt 存在且非空"
+    check: "file_not_empty"
+    target: "requirements.txt"
+
+  - id: R04
+    severity: warning
+    check_type: deterministic
+    desc: "源代码目录命名规范（推荐 src/）"
+    check: "dir_name_suggestion"
+    target: "src/"
+
+  - id: R05
+    severity: critical
+    check_type: deterministic
+    desc: "存在至少一个 .py 源文件"
+    check: "glob_exists"
+    target_pattern: "**/*.py"
+
+  - id: R06
+    severity: warning
+    check_type: deterministic
+    desc: "报告/交付文件命名包含学号"
+    check: "regex_match"
+    target_pattern: "*.docx|*.pdf"
+    pattern: "\\d{8,}"
+
+  # ===== 代码质量类 =====
+  - id: R11
+    severity: critical
+    check_type: deterministic
+    desc: "所有 .py 文件无语法错误（py_compile 通过）"
+    check: "py_compile"
+    target_pattern: "**/*.py"
+
+  - id: R13
+    severity: warning
+    check_type: deterministic
+    desc: ".py 文件无可疑拼写错误（ast.parse 通过 + 导入不炸）"
+    check: "import_safety"
+    target_pattern: "**/*.py"
+
+  # ===== 文档内容类 =====
+  # 规则层才允许 critical；semantic 层最高 warning（避免 LLM 误报刷屏）
+  - id: R07
+    severity: warning
+    check_type: semantic
+    desc: "实验报告包含'实验目的'或等效章节"
+    section: "实验目的|purpose|引言"
+
+  - id: R08
+    severity: warning
+    check_type: semantic
+    desc: "实验报告包含'实验原理'或等效章节"
+    section: "实验原理|原理|方法|理论"
+
+  - id: R09
+    severity: warning
+    check_type: semantic
+    desc: "实验报告包含'实现过程'或等效章节"
+    section: "实现过程|实现|算法|核心|设计"
+
+  - id: R10
+    severity: warning
+    check_type: semantic
+    desc: "实验报告包含'结果分析'或'总结'章节"
+    section: "结果分析|结果|总结|结论"

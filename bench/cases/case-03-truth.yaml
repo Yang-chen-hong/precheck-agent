@@ -1,0 +1,21 @@
+description: 重度缺陷：缺 README + 缺 requirements + 目录名不规范 + 语法错 + 文件名混乱 + 报告缺所有章节
+expected_defect_count: 6
+defects:
+- rule: R01
+  severity: critical
+  desc: 根目录缺少 README.md
+- rule: R03
+  severity: warning
+  desc: 缺少 requirements.txt
+- rule: R04
+  severity: warning
+  desc: 源代码目录命名不规范（code/ 建议改名 src/）
+- rule: R06
+  severity: warning
+  desc: 报告文件名混乱，无学号无姓名
+- rule: R11
+  severity: critical
+  desc: code/app.py 有语法错误（print('hi' 缺右括号）
+- rule: R07
+  severity: critical
+  desc: 报告缺实验目的、原理、实现过程、结果分析、总结全部 5 个章节

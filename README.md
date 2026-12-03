@@ -9,7 +9,7 @@
 
 不做什么：不做在线判题、不做查重、不做评分给分。只做"是否符合交付要求"。
 
-## 核心特性
+## 核心特性（Day 1 实现 12 条规则，Day 6 扩充到 23 条）
 
 - 🎯 **规则 + LLM 双通道**：确定性规则抓格式缺失，LLM 抓内容不达标
 - 🛠️ **T-A-O 工作循环**：显式 Thought → Action → Observation，带预算与终止条件
@@ -17,24 +17,27 @@
 - ✅ **审批 + 回滚**：危险写操作先审批，修坏了一键还原
 - 🕸️ **Super Agent 集群**：复杂包拉起多子 Agent 并行检查，简单包自动降级
 - 📚 **可回放 trace**：每次检查的思考/动作/观察全落盘，可逐帧回放
-- 🧪 **自评测**：12 份"带病提交包"基准集 + 4 组消融实验
+- 🧪 **自评测**：4 份"带病提交包"基准集（healthy + mild + medium + severe）+ 4 组消融实验（Day 9 扩充到 12 份）
 
 ## 快速开始
 
-```bash
-# 1. 建虚拟环境 + 装依赖
+```powershell
+# 1. 建虚拟环境 + 装依赖（PowerShell）
 python -m venv .venv
-.venv\Scripts\activate      # Windows
+.venv\Scripts\Activate.ps1
 pip install -e .
 
 # 2. 配 key
 copy .env.example .env
 # 编辑 .env 填入 DEEPSEEK_API_KEY
 
-# 3. 跑一次预检
+# 3. 生成基准包（首次 clone 下来要跑）
+python bench/gen_cases.py --verify
+
+# 4. 跑一次预检
 precheck check ./bench/cases/healthy_submission.zip --report
 
-# 4. 启动 Web 可视化
+# 5. 启动 Web 可视化
 precheck web --port 8000
 ```
 
