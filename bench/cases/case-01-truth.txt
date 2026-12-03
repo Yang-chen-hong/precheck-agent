@@ -1,0 +1,7 @@
+# case-01 真值 - 人工预埋缺陷清单
+# 总计: 4 个缺陷
+
+[CRITICAL] R01: 缺 README.md
+[CRITICAL] R02: README 缺运行方法章节
+[WARNING] R06: 报告文件名不含学号
+[CRITICAL] R10: 报告缺结果分析章节

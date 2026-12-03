@@ -1,0 +1,8 @@
+# case-02 真值 - 人工预埋缺陷清单
+# 总计: 5 个缺陷
+
+[WARNING] R03: requirements.txt 为空
+[CRITICAL] R02: README 缺运行方法
+[CRITICAL] R11: main.py 语法错误（def broken() 缺冒号）
+[WARNING] R12: utils.py 拼写错误 os.path.joing
+[CRITICAL] R08: 报告缺实验原理、结果分析、总结
