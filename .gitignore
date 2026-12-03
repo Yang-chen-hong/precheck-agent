@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual env
+.venv/
+venv/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Env
+.env
+.env.local
+
+# Traces & debug
+traces/*.jsonl
+!traces/.gitkeep
+
+# Bench artifacts
+bench/cases/*.zip
+bench/results/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Ollama models
+.ollama/
