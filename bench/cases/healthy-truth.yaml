@@ -1,3 +1,5 @@
-description: 健康提交包 — 所有规则应通过
+case: healthy
+zip: healthy_submission.zip
+description: 健康提交包 —— 所有可判定规则应全部通过，作为零误报基线
 expected_defect_count: 0
 defects: []

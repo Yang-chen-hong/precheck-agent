@@ -7,38 +7,52 @@
 
 面向高校课程设计/大作业的**提交物质量门禁**（Submission Quality Gate）。
 
-不做什么：不做在线判题、不做查重、不做评分给分。只做"是否符合交付要求"。
+不做什么：不做在线判题、不做查重、不做评分给分。只做"是否符合交付要求"——
+黑白分明，没有学术争议。
 
 ## 核心特性（Day 1 实现 12 条规则，Day 6 扩充到 23 条）
 
-- 🎯 **规则 + LLM 双通道**：确定性规则抓格式缺失，LLM 抓内容不达标
-- 🛠️ **T-A-O 工作循环**：显式 Thought → Action → Observation，带预算与终止条件
-- 🔌 **MCP 动态工具发现**：运行时 list_tools，加工具不用改内核
+- 🎯 **规则 + LLM 双通道**：确定性规则抓格式缺失（零误报），LLM 抓内容不达标（带置信度）
+- 🛠️ **T-A-O 工作循环**：显式 Thought → Action → Observation，带预算与三个终止条件
+- 🔌 **MCP 动态工具发现**：运行时 `list_tools`，加工具不用改内核
 - ✅ **审批 + 回滚**：危险写操作先审批，修坏了一键还原
 - 🕸️ **Super Agent 集群**：复杂包拉起多子 Agent 并行检查，简单包自动降级
 - 📚 **可回放 trace**：每次检查的思考/动作/观察全落盘，可逐帧回放
-- 🧪 **自评测**：4 份"带病提交包"基准集（healthy + mild + medium + severe）+ 4 组消融实验（Day 9 扩充到 12 份）
+- 🧪 **自评测**：4 份"带病提交包"基准集（healthy + mild + medium + severe）
+  + 真值可达性校验 + 4 组消融实验（Day 9 扩充到 12 份）
 
 ## 快速开始
 
 ```powershell
-# 1. 建虚拟环境 + 装依赖（PowerShell）
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -e .
+# 一键：建 venv、装依赖、生成基准包、跑两个校验脚本
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
-# 2. 配 key
+# 如果你的 Python 不在这个路径，指定解释器：
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Python "C:\Users\你\AppData\Local\Programs\Python\Python310\python.exe"
+
+# 激活环境
+.venv\Scripts\Activate.ps1
+
+# 配 key
 copy .env.example .env
 # 编辑 .env 填入 DEEPSEEK_API_KEY
 
-# 3. 生成基准包（首次 clone 下来要跑）
-python bench/gen_cases.py --verify
-
-# 4. 跑一次预检
+# 跑一次预检（Day 2 起可用）
 precheck check ./bench/cases/healthy_submission.zip --report
 
-# 5. 启动 Web 可视化
+# 起 Web 可视化（Day 8 起可用）
 precheck web --port 8000
+```
+
+> ⚠️ 本机 `python` 不在 PATH（`where python` 为空），所以不要直接照抄 `python -m venv`；
+> 用 `scripts/setup.ps1`，或写全解释器路径。
+
+### 单独跑校验
+
+```powershell
+python bench/gen_cases.py --verify     # 重建基准包 + healthy 包自检
+python bench/validate_truth.py         # 真值 ↔ 规则清单 四项一致性校验
+python bench/check_deterministic.py    # 8 条确定性规则空跑，验证真值可达
 ```
 
 ## 目录结构
@@ -46,44 +60,46 @@ precheck web --port 8000
 ```
 src/precheck/
   kernel/      T-A-O 主循环、预算、规划、反思
-  llm/         多后端适配
+  llm/         多后端适配（DeepSeek / Qwen / Ollama）
   tools/       MCP 客户端、工具注册、审批回滚
   trace/       trace 落盘
   multi/       Super Agent 调度 + 4 子 Agent
-  rules/       23 条规则 YAML + 引擎
+  rules/       12 条规则 checklist.yaml + 引擎
   api.py       FastAPI + SSE
   cli.py       Typer CLI
 mcp_servers/   MCP Server（stdio）
-bench/         基准集 + 消融实验
-docs/          10 份过程文档（Day1 开始写）
+bench/         基准集 + 真值校验 + 确定性空跑 + 消融实验
+docs/          过程文档（00 规则 / 01 竞品 / 06 开发日志 …）
 demo/          录屏、截图
+scripts/       setup.ps1 一键环境
 ```
 
 ## 四条硬性要求映射
 
 | 老师要求 | 我的实现 |
 |---|---|
-| ① T-A-O 工作循环 | `kernel/loop.py` 显式状态机 |
+| ① T-A-O 工作循环 | `kernel/loop.py` 显式状态机，三终止条件 |
 | ② MCP + 工具调用 | `mcp_servers/precheck_server.py` 8 工具，动态发现 |
-| ③ 多入口 | CLI / HTTP API / Web 共用 Runtime |
-| ④ Super Agent 加分 | 4 子 Agent + 黑板 + 降级 |
+| ③ 多入口 | CLI / HTTP API / Web 共用同一个 Runtime |
+| ④ Super Agent 加分 | 4 子 Agent + 黑板 + 降级 + 自适应路由 |
 
 ## 技术选型
 
 自研 Python 轻内核（~600 行）+ 官方 MCP SDK + 原生 HTML + SSE。
-DeepSeek-V3 主力，Qwen 备，Ollama 本地兜底。
+DeepSeek-V3 主力，Qwen 备，Ollama 本地兜底（断网也能答辩）。
 
 **框架越薄，答辩越稳。**
 
 ## 日程
 
-- 12/03 — 定题、建仓、抄规则 ✅ 今日
-- 12/04 — 内核骨架
+- 12/03 — 定题、建仓、抄规则、基准集、竞品表 ✅
+- 12/03 夜 — truth 语义对齐 + 严重度单源 + docs 来源更正 ✅
+- 12/04 — 内核骨架（LLM 客户端 + T-A-O + trace + CLI）
 - 12/05 — MCP Server + 8 工具
 - 12/06 — 规则引擎 + 报告
 - 12/07 — Super Agent
 - 12/08 — API + Web
-- 12/09 — 基准集 + 消融
+- 12/09 — 基准集扩到 12 份 + 消融实验
 - 12/10 — 稳定性 + 调试记录
 - 12/11 — 文档整理 + README
 - 12/12 — 录屏 + 干净环境验证

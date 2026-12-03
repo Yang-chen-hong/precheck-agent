@@ -1,24 +1,29 @@
-"""
-生成基准集：1 份正例 + 3 份带病包（用 python-docx 生成真 docx）
-每份 case 附 truth.yaml 记录预埋缺陷真值（YAML，机读）
+"""生成基准集：1 份正例 + 3 份带病包（用 python-docx 生成真 docx）。
+
+真值（truth）以 bench/cases/*-truth.yaml 为唯一真源，本脚本**只生成 zip，不写 truth**。
+这样避免"脚本里一份、yaml 里一份"两处打架 —— 手改过的真值不会被重跑覆盖。
 
 用法：
-    python bench/gen_cases.py          # 重建全部
-    python bench/gen_cases.py --verify # 重建 + 自检（healthy 包必须 0 缺陷）
+    python bench/gen_cases.py          # 重建全部 zip
+    python bench/gen_cases.py --verify # 重建 + 自检（healthy 包必须能被解析、语法必须全过）
 """
+import ast
+import io
+import shutil
 import sys
 import tempfile
-import shutil
 import zipfile
 from pathlib import Path
 
 CASES_DIR = Path(__file__).parent / "cases"
 
+
 # ---------- 用 python-docx 生成真 docx ----------
 
 def _make_docx(path, sections):
-    """生成真 .docx：sections = [(标题级别, 文字), ...]"""
+    """生成真 .docx：sections = [(标题级别, 文字), ...]，0=正文 1=一级标题 2=二级标题"""
     from docx import Document
+
     doc = Document()
     for level, text in sections:
         if level == 0:
@@ -81,7 +86,7 @@ def make_healthy(case_dir):
 
 
 def make_case_01(case_dir):
-    """轻度缺陷：缺 README、报告缺章节、requirements 空"""
+    """轻度缺陷：缺 README、报告缺 3 个章节、requirements 空、文件名无学号"""
     (case_dir / "src").mkdir()
     (case_dir / "src" / "main.py").write_text("print('hello')\n", encoding="utf-8")
     (case_dir / "requirements.txt").write_text("", encoding="utf-8")
@@ -93,7 +98,6 @@ def make_case_01(case_dir):
             (0, "测试用。"),
         ]  # 缺：实验原理 / 实现过程 / 结果分析 / 总结
     )
-    # 缺 README.md
 
 
 def make_case_02(case_dir):
@@ -102,7 +106,7 @@ def make_case_02(case_dir):
     # 语法错：def broken() 缺冒号
     (case_dir / "src" / "main.py").write_text(
         "def broken()\n    return 42\n", encoding="utf-8")
-    # 运行时拼写错（py_compile 通过，但 import 后会 AttributeError）
+    # 运行时拼写错（py_compile 通过，但模块级执行会 AttributeError）
     (case_dir / "src" / "utils.py").write_text(
         "import os\nprint(os.path.joing('a','b'))\n", encoding="utf-8")
 
@@ -125,8 +129,7 @@ def make_case_03(case_dir):
     """重度缺陷：多文件缺失 + 命名混乱 + 语法错"""
     (case_dir / "code").mkdir()  # 目录名是 code 不是 src
     (case_dir / "code" / "app.py").write_text("print('hi'\n", encoding="utf-8")  # 语法错
-    # 缺 README
-    # 缺 requirements.txt
+    # 缺 README、缺 requirements.txt
     _make_docx(
         case_dir / "MyProject_FINAL_v2.zip_真的最终版.docx",  # 文件名混乱，无学号
         sections=[
@@ -143,166 +146,75 @@ def pack(case_dir, zip_path):
                 zf.write(f, f.relative_to(case_dir))
 
 
-# ---------- 真值（YAML，机读）----------
-
-TRUTHS = {
-    "healthy": {
-        "description": "健康提交包 — 所有规则应通过",
-        "expected_defect_count": 0,
-        "defects": []
-    },
-    "case-01": {
-        "description": "轻度缺陷：缺 README + 报告缺 4 个章节 + requirements 空 + 文件名无学号",
-        "expected_defect_count": 5,
-        "defects": [
-            {"rule": "R01", "severity": "critical",
-             "desc": "根目录缺少 README.md"},
-            {"rule": "R03", "severity": "warning",
-             "desc": "requirements.txt 为空"},
-            {"rule": "R06", "severity": "warning",
-             "desc": "报告文件名不含学号（应为 学号_姓名_xxx.docx）"},
-            {"rule": "R07", "severity": "critical",
-             "desc": "报告缺实验原理章节"},
-            {"rule": "R10", "severity": "critical",
-             "desc": "报告缺结果分析章节"},
-        ]
-    },
-    "case-02": {
-        "description": "中度缺陷：语法错 + README 缺运行方法 + requirements 空 + utils 运行时错 + 报告缺 3 章节",
-        "expected_defect_count": 6,
-        "defects": [
-            {"rule": "R02", "severity": "critical",
-             "desc": "README 存在但缺'运行方法'章节"},
-            {"rule": "R03", "severity": "warning",
-             "desc": "requirements.txt 为空"},
-            {"rule": "R08", "severity": "critical",
-             "desc": "报告缺实验原理章节"},
-            {"rule": "R11", "severity": "critical",
-             "desc": "src/main.py 有语法错误（def broken() 缺冒号）"},
-            {"rule": "R13", "severity": "warning",
-             "desc": "src/utils.py 含明显拼写错误 os.path.joing（py_compile 通过但运行必炸）"},
-            {"rule": "R09", "severity": "critical",
-             "desc": "报告缺结果分析或总结章节"},
-        ]
-    },
-    "case-03": {
-        "description": "重度缺陷：缺 README + 缺 requirements + 目录名不规范 + 语法错 + 文件名混乱 + 报告缺所有章节",
-        "expected_defect_count": 6,
-        "defects": [
-            {"rule": "R01", "severity": "critical",
-             "desc": "根目录缺少 README.md"},
-            {"rule": "R03", "severity": "warning",
-             "desc": "缺少 requirements.txt"},
-            {"rule": "R04", "severity": "warning",
-             "desc": "源代码目录命名不规范（code/ 建议改名 src/）"},
-            {"rule": "R06", "severity": "warning",
-             "desc": "报告文件名混乱，无学号无姓名"},
-            {"rule": "R11", "severity": "critical",
-             "desc": "code/app.py 有语法错误（print('hi' 缺右括号）"},
-            {"rule": "R07", "severity": "critical",
-             "desc": "报告缺实验目的、原理、实现过程、结果分析、总结全部 5 个章节"},
-        ]
-    },
-}
-
-
-def write_truth_yaml(case_name):
-    import yaml
-    truth = TRUTHS[case_name]
-    path = CASES_DIR / f"{case_name}-truth.yaml"
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.dump(truth, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
-    return path
-
-
 # ---------- 自检 ----------
 
 def verify_healthy_package(zip_path):
-    """解压 healthy 包，验证 docx 能被 python-docx 打开、py_compile 能跑"""
-    import zipfile, io, ast
+    """解压 healthy 包，验证 docx 能被 python-docx 打开、py 能被 ast 解析"""
     from docx import Document
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         names = set(zf.namelist())
 
-        # 1. README 存在
         assert any("README" in n for n in names), "README.md 缺失"
 
-        # 2. main.py 存在且语法正确
-        main_names = [n for n in names if n.endswith(".py")]
-        assert main_names, "没找到 .py 文件"
-        for py_name in main_names:
-            src = zf.read(py_name).decode("utf-8")
-            ast.parse(src, filename=py_name)  # SyntaxError 会抛
+        py_names = [n for n in names if n.endswith(".py")]
+        assert py_names, "没找到 .py 文件"
+        for py_name in py_names:
+            ast.parse(zf.read(py_name).decode("utf-8"), filename=py_name)
 
-        # 3. 至少一个 .docx 能被打开
         docx_names = [n for n in names if n.endswith(".docx")]
         assert docx_names, "没找到 .docx 文件"
         ok = False
         for dn in docx_names:
             try:
-                data = zf.read(dn)
-                Document(io.BytesIO(data))
+                Document(io.BytesIO(zf.read(dn)))
                 ok = True
                 break
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 print(f"  [WARN] {dn} 打开失败: {e}")
         assert ok, f"所有 .docx 都打不开: {docx_names}"
 
-        # 4. 能读到 README 里有"运行"
-        readme = [n for n in names if "README" in n][0]
-        readme_text = zf.read(readme).decode("utf-8")
-        assert "运行" in readme_text.lower() or "run" in readme_text.lower(), \
-            "README 缺运行方法关键词"
+        readme = next(n for n in names if "README" in n)
+        readme_text = zf.read(readme).decode("utf-8").lower()
+        assert "运行" in readme_text or "run" in readme_text, "README 缺运行方法关键词"
 
-    print(f"  [OK] healthy_submission.zip 自检通过")
+    print("  [OK] healthy_submission.zip 自检通过")
+
+
+def require_truth(case_name):
+    """truth 是唯一真源：zip 生成了但缺 truth，直接失败，避免基准集悄悄不完整。"""
+    p = CASES_DIR / f"{case_name}-truth.yaml"
+    if not p.exists():
+        sys.exit(f"[FAIL] 缺少 {p.name}：真值以 YAML 为唯一真源，请先补齐再生成基准包。")
 
 
 # ---------- 主流程 ----------
 
+def build(case_name, maker, zip_name):
+    print(f"生成 {zip_name} ...")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / case_name
+        d.mkdir()
+        maker(d)
+        pack(d, CASES_DIR / zip_name)
+    require_truth(case_name)
+
+
 def main():
     CASES_DIR.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
+    build("healthy", make_healthy, "healthy_submission.zip")
+    build("case-01", make_case_01, "case-01_mild.zip")
+    build("case-02", make_case_02, "case-02_medium.zip")
+    build("case-03", make_case_03, "case-03_severe.zip")
 
-        # healthy
-        print("生成 healthy_submission.zip ...")
-        d = tmp / "healthy"; d.mkdir()
-        make_healthy(d); pack(d, CASES_DIR / "healthy_submission.zip")
-        write_truth_yaml("healthy")
-        shutil.rmtree(d)
-
-        # case-01
-        print("生成 case-01_mild.zip ...")
-        d = tmp / "case-01"; d.mkdir()
-        make_case_01(d); pack(d, CASES_DIR / "case-01_mild.zip")
-        write_truth_yaml("case-01")
-        shutil.rmtree(d)
-
-        # case-02
-        print("生成 case-02_medium.zip ...")
-        d = tmp / "case-02"; d.mkdir()
-        make_case_02(d); pack(d, CASES_DIR / "case-02_medium.zip")
-        write_truth_yaml("case-02")
-        shutil.rmtree(d)
-
-        # case-03
-        print("生成 case-03_severe.zip ...")
-        d = tmp / "case-03"; d.mkdir()
-        make_case_03(d); pack(d, CASES_DIR / "case-03_severe.zip")
-        write_truth_yaml("case-03")
-        shutil.rmtree(d)
-
-    # 自检
     if "--verify" in sys.argv:
         print("\n=== 自检 healthy 包 ===")
         verify_healthy_package(CASES_DIR / "healthy_submission.zip")
 
     print("\n基准集生成完毕：")
     for f in sorted(CASES_DIR.iterdir()):
-        size = f.stat().st_size
-        print(f"  {f.name:35s} {size:>6} bytes")
+        print(f"  {f.name:35s} {f.stat().st_size:>6} bytes")
 
 
 if __name__ == "__main__":

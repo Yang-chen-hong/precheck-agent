@@ -1,90 +1,104 @@
-# 规则清单 v0.2 — 对齐真值后最终版
-# severity: critical / warning / suggestion
-# check_type: deterministic（规则引擎，零误报）/ semantic（LLM，有置信度）
+# 规则清单 v0.3（2026-12-04）
+# 严重度唯一来源：truth.yaml 不再写 severity，一律从这里读。
+# check_type:
+#   deterministic —— 规则引擎判定，零误报，允许 critical
+#   semantic      —— LLM 判定，有置信度，最高 warning
+# 约定：target 缺失时，依赖它的规则标记 skipped（例如没有 README 时 R02 不判）
+# 计数：12 条（Day 1）；Day 6 扩到 23 条
 
 rules:
   # ===== 文件结构类（deterministic） =====
   - id: R01
     severity: critical
     check_type: deterministic
-    desc: "根目录存在 README.md"
-    check: "file_exists"
-    target: "README.md"
+    desc: 根目录存在 README.md
+    check: file_exists
+    target: README.md
 
   - id: R02
     severity: critical
-    check_type: semantic
-    desc: "README 包含'运行方法'或等效章节"
-    check: "section_exists"
-    target: "README.md"
-    keyword: "运行|run|使用方法|how to run"
+    check_type: deterministic
+    desc: README 含"运行方法"或等效章节（关键词匹配，不交给 LLM）
+    check: keyword_in_file
+    target: README.md
+    keywords: [运行方法, 如何运行, 使用方法, 运行步骤, 运行, run, usage]
+    note: target 缺失时跳过，由 R01 负责报告，避免同一根因重复计数
 
   - id: R03
     severity: warning
     check_type: deterministic
-    desc: "requirements.txt 存在且非空"
-    check: "file_not_empty"
-    target: "requirements.txt"
+    desc: requirements.txt 存在且非空
+    check: file_not_empty
+    target: requirements.txt
 
   - id: R04
     severity: warning
     check_type: deterministic
-    desc: "源代码目录命名规范（推荐 src/）"
-    check: "dir_name_suggestion"
-    target: "src/"
+    desc: 源代码目录命名为 src/（建议项，非强制）
+    check: dir_exists
+    target: src/
 
   - id: R05
     severity: critical
     check_type: deterministic
-    desc: "存在至少一个 .py 源文件"
-    check: "glob_exists"
+    desc: 存在至少一个 .py 源文件
+    check: glob_exists
     target_pattern: "**/*.py"
 
   - id: R06
     severity: warning
     check_type: deterministic
-    desc: "报告/交付文件命名包含学号"
-    check: "regex_match"
-    target_pattern: "*.docx|*.pdf"
-    pattern: "\\d{8,}"
+    desc: 报告文件名包含学号（≥8 位连续数字）
+    check: filename_regex
+    target_pattern: ["*.docx", "*.pdf"]
+    pattern: '\d{8,}'
 
-  # ===== 代码质量类 =====
+  # ===== 代码质量类（deterministic） =====
   - id: R11
     severity: critical
     check_type: deterministic
-    desc: "所有 .py 文件无语法错误（py_compile 通过）"
-    check: "py_compile"
+    desc: 所有 .py 文件通过 ast.parse（无语法错误）
+    check: ast_parse
     target_pattern: "**/*.py"
 
   - id: R13
     severity: warning
     check_type: deterministic
-    desc: ".py 文件无可疑拼写错误（ast.parse 通过 + 导入不炸）"
-    check: "import_safety"
+    desc: 标准库调用链无拼写错误（AST 静态检查，绝不执行学生代码）
+    check: ast_attr_whitelist
     target_pattern: "**/*.py"
+    modules: [os.path]
 
-  # ===== 文档内容类 =====
-  # 规则层才允许 critical；semantic 层最高 warning（避免 LLM 误报刷屏）
+  # ===== 文档内容类（semantic，LLM 判定，最高 warning） =====
+  # 规则层才允许 critical；semantic 层最高 warning，避免 LLM 幻觉刷屏
   - id: R07
     severity: warning
     check_type: semantic
-    desc: "实验报告包含'实验目的'或等效章节"
-    section: "实验目的|purpose|引言"
+    desc: 报告包含"实验目的"或等效章节
+    check: section_semantic
+    section: 实验目的|目的|引言|概述
+    fixable: true
 
   - id: R08
     severity: warning
     check_type: semantic
-    desc: "实验报告包含'实验原理'或等效章节"
-    section: "实验原理|原理|方法|理论"
+    desc: 报告包含"实验原理/方法"或等效章节
+    check: section_semantic
+    section: 实验原理|原理|方法|理论基础
+    fixable: true
 
   - id: R09
     severity: warning
     check_type: semantic
-    desc: "实验报告包含'实现过程'或等效章节"
-    section: "实现过程|实现|算法|核心|设计"
+    desc: 报告包含"实现过程/算法"或等效章节
+    check: section_semantic
+    section: 实现过程|实现|算法|设计
+    fixable: true
 
   - id: R10
     severity: warning
     check_type: semantic
-    desc: "实验报告包含'结果分析'或'总结'章节"
-    section: "结果分析|结果|总结|结论"
+    desc: 报告包含"结果分析"或"总结/结论"章节
+    check: section_semantic
+    section: 结果分析|结果|总结|结论
+    fixable: true
