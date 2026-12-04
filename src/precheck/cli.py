@@ -43,6 +43,25 @@ check_filename_rules（报告文件名学号）、check_requirements（依赖清
 """
 
 
+TASK_GOAL = """请检查提交包 {zip_path} 是否符合课程设计的交付要求。
+
+可用工具（你自己判断该用哪些、按什么顺序）：
+unpack_submission / list_files / read_text / search_text /
+check_python_syntax / read_docx_headings / check_filename_rules / check_requirements
+
+唯一硬约束：其他工具都依赖解包结果，所以第一步必须先解包；
+zip_path 用下面这个完整路径，不要只写文件名。
+{zip_path}
+
+判定标准（只依据工具返回的事实，不要猜）：
+- 包里有 README 且写了怎么运行、有依赖清单、有源码、有实验报告；
+- 报告要有目的/原理/实现/结果这类章节，报告文件名要能看出是谁的（学号）；
+- 代码不能有语法错误。
+
+最后分条给结论：问题 / 依据（引用观察原文）/ 建议怎么修。
+"""
+
+
 def _mock_script(zip_path: Path) -> list[Step]:
     """--mock 的固定脚本：不联网，只为验证内核通路。"""
     return [
@@ -130,6 +149,7 @@ def check(
     transport: str = typer.Option("local", "--transport", help="工具层：local（直接函数）/ mcp（stdio MCP Server）"),
     max_steps: int = typer.Option(12, "--max-steps", help="最大步数预算"),
     report: Optional[Path] = typer.Option(None, "--report", help="把报告写到指定 markdown 路径"),
+    guidance: str = typer.Option("full", "--guidance", help="prompt 策略：full=步骤清单 / goal=只给目标（E5 消融用）"),
 ) -> None:
     """对一个提交包跑一次预检。"""
     if not zip_path.exists():
@@ -148,7 +168,11 @@ def check(
 
     console.print(f"[dim]工具层：{transport_label}（{len(toolbox.list_tools())} 个工具）[/dim]")
 
-    task = TASK_TEMPLATE.format(zip_path=str(zip_path))
+    if guidance not in {"full", "goal"}:
+        console.print(f"[red]未知 guidance：{guidance}，可选 full / goal[/red]")
+        raise typer.Exit(code=2)
+    template = TASK_GOAL if guidance == "goal" else TASK_TEMPLATE
+    task = template.format(zip_path=str(zip_path))
     try:
         if mock or backend == "mock":
             provider = MockProvider(_mock_script(zip_path))
@@ -190,7 +214,7 @@ def trace(path: Path = typer.Argument(..., help="trace jsonl 路径")) -> None:
 @app.command()
 def version() -> None:
     """打印版本。"""
-    console.print("precheck-agent 0.1.0（Day 2 内核骨架）")
+    console.print("precheck-agent 0.3.0（Day 3：内核 + MCP + 审批 + 双 prompt 策略）")
 
 
 if __name__ == "__main__":
