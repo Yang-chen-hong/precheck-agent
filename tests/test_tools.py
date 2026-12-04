@@ -1,4 +1,4 @@
-"""8 个工具的冒烟测试：全部离线，不依赖 LLM。
+"""8 个工具的冒烟测试 + 沙箱边界测试，全部离线，不依赖 LLM。
 
 跑法：.venv\\Scripts\\python.exe -m pytest tests/ -v
 """
@@ -23,6 +23,8 @@ def _unpack(box, name="case-01_mild.zip"):
     return box.call("unpack_submission", {"zip_path": str(CASES / name)})
 
 
+# ---------- 8 个工具的正常路径 ----------
+
 def test_unpack_lists_tree(box):
     out = _unpack(box)
     assert "requirements.txt" in out
@@ -40,12 +42,6 @@ def test_read_text(box):
     _unpack(box)
     out = box.call("read_text", {"rel_path": "src/main.py"})
     assert "print" in out
-
-
-def test_read_text_path_escape(box):
-    _unpack(box)
-    with pytest.raises(ValueError, match="越界"):
-        box.call("read_text", {"rel_path": "../secret.txt"})
 
 
 def test_search_text(box):
@@ -112,6 +108,44 @@ def test_requirements_ok_on_healthy(box):
 def test_unknown_tool(box):
     with pytest.raises(KeyError):
         box.call("no_such_tool", {})
+
+
+# ---------- 真实结构：套一层目录必须自动下钻 ----------
+
+def test_nested_package_auto_descend(box):
+    out = _unpack(box, "case-04_nested.zip")
+    assert "自动下钻" in out
+    assert box.call("check_requirements", {}).startswith("[OK]")
+    assert "运行" in box.call("read_text", {"rel_path": "README.md"})
+    # 学号写在目录名上，也要认
+    assert "[OK]" in box.call("check_filename_rules", {})
+    assert "通过" in box.call("check_python_syntax", {})
+
+
+# ---------- 沙箱边界：三种必须被拦住的逃逸 ----------
+
+def test_read_text_path_escape(box):
+    _unpack(box)
+    with pytest.raises(ValueError, match="越界"):
+        box.call("read_text", {"rel_path": "../secret.txt"})
+
+
+def test_prefix_bypass_blocked(box):
+    """../submission-evil/ 与沙箱同前缀 —— 旧版用 startswith 会被绕过。"""
+    evil = box._tmp / "submission-evil"
+    evil.mkdir()
+    (evil / "secret.txt").write_text("不该被读到", encoding="utf-8")
+    with pytest.raises(ValueError, match="越界"):
+        box.call("read_text", {"rel_path": "../submission-evil/secret.txt"})
+
+
+def test_zip_slip_prefix_blocked(box, tmp_path):
+    """zip-slip 的进阶版：成员路径指向同前缀兄弟目录。"""
+    malicious = tmp_path / "evil2.zip"
+    with zipfile.ZipFile(malicious, "w") as zf:
+        zf.writestr("../submission-evil/pwned.txt", "boom")
+    with pytest.raises(ValueError, match="zip-slip"):
+        box.call("unpack_submission", {"zip_path": str(malicious)})
 
 
 def test_zip_slip_guard(box, tmp_path):

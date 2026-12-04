@@ -48,7 +48,7 @@ rules:
   - id: R06
     severity: warning
     check_type: deterministic
-    desc: 报告文件名包含学号（≥8 位连续数字）
+    desc: 报告路径（含目录名）含学号（≥8 位连续数字）
     check: filename_regex
     target_pattern: ["*.docx", "*.pdf"]
     pattern: '\d{8,}'

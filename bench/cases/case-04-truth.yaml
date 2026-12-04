@@ -1,0 +1,5 @@
+case: case-04
+zip: case-04_nested.zip
+description: 正常提交包，但整体套了一层「学号_姓名_作业」目录 —— 检验自动下钻，不应产生任何误报
+expected_defect_count: 0
+defects: []

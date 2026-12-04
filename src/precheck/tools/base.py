@@ -6,14 +6,16 @@
 - 换实现不用改 loop.py —— 这就是"工具层可替换"的证据。
 
 安全要点（答辩会被问）：
-1. zip 解包做 zip-slip 防护，任何成员解析后必须仍在沙箱目录内；
-2. read_text / read_docx 限制在解包目录内，禁止 ../ 逃逸；
-3. 所有工具只读用户文件，写操作（apply_fix）留到审批机制上线后并走审批。
+1. zip 解包做 zip-slip 防护：解析后的路径必须是沙箱目录的子路径；
+2. read_text / read_docx 同样限制在沙箱内，禁止 ../ 逃逸；
+3. 用 `Path.is_relative_to` 而不是字符串 startswith —— 后者会被
+   `../submission-evil/` 这种"同前缀兄弟目录"绕过（Day 2 自审时发现的洞）；
+4. 大文件不整体读入内存；
+5. 所有工具只读用户文件，写操作留到审批机制上线后再加。
 """
 from __future__ import annotations
 
 import ast
-import os
 import re
 import shutil
 import tempfile
@@ -23,14 +25,18 @@ from typing import Any, Protocol
 
 from ..llm.base import ToolSpec
 
+# 学号规则：8 位及以上连续数字（沿用 R06 的口径）
+RE_STUDENT_ID = re.compile(r"\d{8,}")
+
+# 单个文本文件读取上限，防止学生交个 500MB 日志把进程吃爆
+MAX_READ_BYTES = 5 * 1024 * 1024
+# search_text 跳过的二进制后缀
+BINARY_SUFFIXES = {".docx", ".pdf", ".zip", ".png", ".jpg", ".jpeg", ".gif", ".mp4", ".exe", ".dll"}
+
 
 class ToolBox(Protocol):
     def list_tools(self) -> list[ToolSpec]: ...
     def call(self, name: str, args: dict[str, Any]) -> str: ...
-
-
-# 学号规则：8 位及以上连续数字（沿用 R06 的口径）
-RE_STUDENT_ID = re.compile(r"\d{8,}")
 
 
 class LocalToolbox:
@@ -91,7 +97,7 @@ class LocalToolbox:
         ),
         ToolSpec(
             name="check_filename_rules",
-            description="检查报告类文件（.docx/.pdf）文件名是否含学号（8 位以上数字）。",
+            description="检查报告类文件（.docx/.pdf）：学号是否出现在路径的任一环节（含目录名）。",
             parameters={"type": "object", "properties": {}},
         ),
         ToolSpec(
@@ -129,11 +135,25 @@ class LocalToolbox:
     # ---------- 路径安全 ----------
 
     def _resolve_in_root(self, rel_path: str) -> Path:
-        """把相对路径解析到沙箱内，越界（../ 逃逸）直接拒绝。"""
+        """把相对路径解析到沙箱内，越界（../ 逃逸）直接拒绝。
+
+        注意：必须用 is_relative_to，不能用字符串 startswith：
+        root=.../submission 时，.../submission-evil/x 也以 .../submission 开头。
+        """
         target = (self.root / rel_path).resolve()
-        if not str(target).startswith(str(self.root.resolve())):
+        if not target.is_relative_to(self.root.resolve()):
             raise ValueError(f"路径越界，拒绝访问：{rel_path}")
         return target
+
+    def _maybe_descend(self) -> str | None:
+        """真实提交包常常整体套一层「学号_姓名_作业」目录；只有目录且唯一时自动下钻。"""
+        entries = list(self.root.iterdir())
+        dirs = [p for p in entries if p.is_dir()]
+        files = [p for p in entries if p.is_file()]
+        if not files and len(dirs) == 1:
+            self.root = dirs[0]
+            return dirs[0].name
+        return None
 
     # ---------- 具体实现 ----------
 
@@ -144,13 +164,14 @@ class LocalToolbox:
         if src.suffix.lower() != ".zip":
             raise ValueError(f"只支持 .zip，收到 {src.suffix}")
 
+        root_resolved = self.root.resolve()
         extracted = 0
         with zipfile.ZipFile(src) as zf:
             for member in zf.infolist():
                 if member.is_dir():
                     continue
                 target = (self.root / member.filename).resolve()
-                if not str(target).startswith(str(self.root.resolve())):
+                if not target.is_relative_to(root_resolved):
                     raise ValueError(f"检测到 zip-slip，拒绝解包：{member.filename}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(member) as fsrc, target.open("wb") as fdst:
@@ -158,6 +179,9 @@ class LocalToolbox:
                 extracted += 1
 
         lines = [f"解包成功：{extracted} 个文件 → {self.root}"]
+        moved = self._maybe_descend()
+        if moved:
+            lines.append(f"检测到唯一的顶层目录「{moved}」，已自动下钻（真实提交包常见结构）")
         for path in sorted(self.root.rglob("*")):
             if path.is_file():
                 rel = path.relative_to(self.root).as_posix()
@@ -176,6 +200,8 @@ class LocalToolbox:
         target = self._resolve_in_root(rel_path)
         if not target.exists():
             raise FileNotFoundError(f"文件不存在：{rel_path}")
+        if target.stat().st_size > MAX_READ_BYTES:
+            raise ValueError(f"文件过大（{target.stat().st_size}B），拒绝整体读入：{rel_path}")
         text = target.read_text(encoding="utf-8", errors="replace")
         if len(text) > max_chars:
             return text[:max_chars] + f"\n...（已截断，原文 {len(text)} 字）"
@@ -184,14 +210,17 @@ class LocalToolbox:
     def _search_text(self, keyword: str, glob: str = "**/*") -> str:
         if not keyword:
             raise ValueError("keyword 不能为空")
+        if ".." in glob:
+            raise ValueError(f"glob 不允许包含 ..：{glob}")
         hits: list[str] = []
         for path in sorted(self.root.rglob(glob.replace("\\", "/"))):
             if not path.is_file():
                 continue
-            # 二进制后缀跳过，docx/pdf 另有专门工具
-            if path.suffix.lower() in {".docx", ".pdf", ".zip", ".png", ".jpg"}:
+            if path.suffix.lower() in BINARY_SUFFIXES:
                 continue
             try:
+                if path.stat().st_size > MAX_READ_BYTES:
+                    continue
                 text = path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
@@ -228,6 +257,7 @@ class LocalToolbox:
             raise ValueError(f"不是 .docx：{rel_path}")
         try:
             from docx import Document
+
             doc = Document(str(target))
         except Exception as exc:  # noqa: BLE001 - 坏 docx 是常见缺陷，报成可读信息
             return f"[BAD DOCX] 无法解析 {rel_path}：{type(exc).__name__}: {exc}"
@@ -250,17 +280,15 @@ class LocalToolbox:
         )
 
     def _check_filename_rules(self) -> str:
-        reports = [
-            p for p in self.root.rglob("*")
-            if p.is_file() and p.suffix.lower() in {".docx", ".pdf"}
-        ]
+        reports = [p for p in self.root.rglob("*") if p.is_file() and p.suffix.lower() in {".docx", ".pdf"}]
         if not reports:
             return "没找到任何报告类文件（.docx/.pdf）"
         lines = []
         for p in reports:
             rel = p.relative_to(self.root).as_posix()
-            ok = bool(RE_STUDENT_ID.search(p.name))
-            lines.append(f"  {'[OK]' if ok else '[FAIL]'} {rel}" + ("" if ok else "  ← 文件名不含学号"))
+            # 学号写在目录名上也认（真实结构：202530224014_张三_作业/报告.docx）
+            ok = bool(RE_STUDENT_ID.search(rel))
+            lines.append(f"  {'[OK]' if ok else '[FAIL]'} {rel}" + ("" if ok else "  ← 路径和文件名都不含学号"))
         return "报告文件名检查：\n" + "\n".join(lines)
 
     def _check_requirements(self) -> str:

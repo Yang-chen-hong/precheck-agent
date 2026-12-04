@@ -1,4 +1,4 @@
-"""生成基准集：1 份正例 + 3 份带病包（用 python-docx 生成真 docx）。
+"""生成基准集：1 份正例 + 3 份带病包 + 1 份"套一层目录"的正常包（用 python-docx 生成真 docx）。
 
 真值（truth）以 bench/cases/*-truth.yaml 为唯一真源，本脚本**只生成 zip，不写 truth**。
 这样避免"脚本里一份、yaml 里一份"两处打架 —— 手改过的真值不会被重跑覆盖。
@@ -9,7 +9,6 @@
 """
 import ast
 import io
-import shutil
 import sys
 import tempfile
 import zipfile
@@ -139,6 +138,16 @@ def make_case_03(case_dir):
     )
 
 
+def make_case_04(case_dir):
+    """真实结构：整个项目套一层「学号_姓名_作业」目录 —— 不应该因此产生任何误报。
+
+    这是最容易翻车的场景：不解包下钻的话，README/requirements 全部"不存在"。
+    """
+    inner = case_dir / "202530224014_杨陈宏_作业"
+    inner.mkdir()
+    make_healthy(inner)
+
+
 def pack(case_dir, zip_path):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in case_dir.rglob("*"):
@@ -207,6 +216,7 @@ def main():
     build("case-01", make_case_01, "case-01_mild.zip")
     build("case-02", make_case_02, "case-02_medium.zip")
     build("case-03", make_case_03, "case-03_severe.zip")
+    build("case-04", make_case_04, "case-04_nested.zip")
 
     if "--verify" in sys.argv:
         print("\n=== 自检 healthy 包 ===")

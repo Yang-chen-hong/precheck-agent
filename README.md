@@ -10,15 +10,15 @@
 不做什么：不做在线判题、不做查重、不做评分给分。只做"是否符合交付要求"——
 黑白分明，没有学术争议。
 
-## 核心特性（Day 1 实现 12 条规则，Day 6 扩充到 23 条）
+## 核心特性（Day 2：内核 + 8 工具 + 5 份基准集）
 
 - 🎯 **规则 + LLM 双通道**：确定性规则抓格式缺失（零误报），LLM 抓内容不达标（带置信度）
 - 🛠️ **T-A-O 工作循环**：显式 Thought → Action → Observation，带预算与三个终止条件
-- 🔌 **MCP 动态工具发现**：运行时 `list_tools`，加工具不用改内核
+- 🔌 **MCP 动态工具发现**：运行时 `list_tools`，加工具不用改内核（Day 3 接 stdio）
 - ✅ **审批 + 回滚**：危险写操作先审批，修坏了一键还原
 - 🕸️ **Super Agent 集群**：复杂包拉起多子 Agent 并行检查，简单包自动降级
 - 📚 **可回放 trace**：每次检查的思考/动作/观察全落盘，可逐帧回放
-- 🧪 **自评测**：4 份"带病提交包"基准集（healthy + mild + medium + severe）
+- 🧪 **自评测**：5 份基准集（healthy / mild / medium / severe / **nested 套目录**）
   + 真值可达性校验 + 4 组消融实验（Day 9 扩充到 12 份）
 
 ## 快速开始
@@ -37,8 +37,11 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Python "C:\Users\你
 copy .env.example .env
 # 编辑 .env 填入 DEEPSEEK_API_KEY
 
-# 跑一次预检（Day 2 起可用）
-precheck check ./bench/cases/healthy_submission.zip --report
+# 跑一次预检（--mock 不联网，先验证通路）
+precheck check ./bench/cases/case-04_nested.zip --mock --report reports\demo.md
+
+# 回放 trace（答辩演示用）
+precheck trace traces\<trace_id>.jsonl
 
 # 起 Web 可视化（Day 8 起可用）
 precheck web --port 8000
@@ -53,6 +56,7 @@ precheck web --port 8000
 python bench/gen_cases.py --verify     # 重建基准包 + healthy 包自检
 python bench/validate_truth.py         # 真值 ↔ 规则清单 四项一致性校验
 python bench/check_deterministic.py    # 8 条确定性规则空跑，验证真值可达
+python -m pytest -q                    # 27 项测试（8 内核 + 19 工具）
 ```
 
 ## 目录结构
@@ -60,9 +64,9 @@ python bench/check_deterministic.py    # 8 条确定性规则空跑，验证真�
 ```
 src/precheck/
   kernel/      T-A-O 主循环、预算、规划、反思
-  llm/         多后端适配（DeepSeek / Qwen / Ollama）
-  tools/       MCP 客户端、工具注册、审批回滚
-  trace/       trace 落盘
+  llm/         多后端适配（DeepSeek / Qwen / Ollama / mock）
+  tools/       ToolBox 协议 + LocalToolbox（8 工具，Day 3 加 MCPToolbox）
+  trace/       trace 落盘与回放
   multi/       Super Agent 调度 + 4 子 Agent
   rules/       12 条规则 checklist.yaml + 引擎
   api.py       FastAPI + SSE
@@ -72,6 +76,7 @@ bench/         基准集 + 真值校验 + 确定性空跑 + 消融实验
 docs/          过程文档（00 规则 / 01 竞品 / 06 开发日志 …）
 demo/          录屏、截图
 scripts/       setup.ps1 一键环境
+tests/         27 项离线测试
 ```
 
 ## 四条硬性要求映射
@@ -94,8 +99,8 @@ DeepSeek-V3 主力，Qwen 备，Ollama 本地兜底（断网也能答辩）。
 
 - 12/03 — 定题、建仓、抄规则、基准集、竞品表 ✅
 - 12/03 夜 — truth 语义对齐 + 严重度单源 + docs 来源更正 ✅
-- 12/04 — 内核骨架（LLM 客户端 + T-A-O + trace + CLI）
-- 12/05 — MCP Server + 8 工具
+- 12/04 — 内核骨架 + 8 工具 + 5 份基准集 ✅
+- 12/05 — MCP Server（stdio）+ MCPToolbox
 - 12/06 — 规则引擎 + 报告
 - 12/07 — Super Agent
 - 12/08 — API + Web
