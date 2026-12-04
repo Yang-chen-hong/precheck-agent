@@ -19,6 +19,7 @@ from .kernel.loop import AgentLoop
 from .llm.base import Step, ToolCall
 from .llm.client import MockProvider, build_provider
 from .tools.base import LocalToolbox
+from .tools.mcp_box import MCPToolbox
 from .trace.recorder import TraceRecorder
 
 app = typer.Typer(add_completion=False, help="Precheck Agent · 课程设计提交包预检")
@@ -126,6 +127,7 @@ def check(
     zip_path: Path = typer.Argument(..., help="提交包 zip 路径"),
     mock: bool = typer.Option(False, "--mock", help="离线自检：用固定脚本代替真实模型"),
     backend: Optional[str] = typer.Option(None, "--backend", help="deepseek / qwen / ollama / mock"),
+    transport: str = typer.Option("local", "--transport", help="工具层：local（直接函数）/ mcp（stdio MCP Server）"),
     max_steps: int = typer.Option(12, "--max-steps", help="最大步数预算"),
     report: Optional[Path] = typer.Option(None, "--report", help="把报告写到指定 markdown 路径"),
 ) -> None:
@@ -134,8 +136,19 @@ def check(
         console.print(f"[red]找不到文件：{zip_path}[/red]")
         raise typer.Exit(code=2)
 
+    if transport == "local":
+        toolbox = LocalToolbox()
+        transport_label = "LocalToolbox"
+    elif transport == "mcp":
+        toolbox = MCPToolbox(cwd=Path.cwd())
+        transport_label = "MCPToolbox (stdio)"
+    else:
+        console.print(f"[red]未知 transport：{transport}，可选 local / mcp[/red]")
+        raise typer.Exit(code=2)
+
+    console.print(f"[dim]工具层：{transport_label}（{len(toolbox.list_tools())} 个工具）[/dim]")
+
     task = TASK_TEMPLATE.format(zip_path=str(zip_path))
-    toolbox = LocalToolbox()
     try:
         if mock or backend == "mock":
             provider = MockProvider(_mock_script(zip_path))
