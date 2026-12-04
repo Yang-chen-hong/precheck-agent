@@ -1,4 +1,4 @@
-# 一键初始化开发环境（Windows PowerShell）
+﻿# 一键初始化开发环境（Windows PowerShell）
 # 用法：powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 #       powershell -ExecutionPolicy Bypass -File scripts\setup.ps1 -Python "C:\keyan\python.exe"
 param([string]$Python = "C:\keyan\python.exe")
