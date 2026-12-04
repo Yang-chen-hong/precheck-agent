@@ -24,15 +24,21 @@ from .trace.recorder import TraceRecorder
 app = typer.Typer(add_completion=False, help="Precheck Agent · 课程设计提交包预检")
 console = Console()
 
-TASK_TEMPLATE = """请检查提交包 {zip_name} 是否符合课程设计的交付要求。
+TASK_TEMPLATE = """请检查提交包 {zip_path} 是否符合课程设计的交付要求。
 
-可用工具：unpack_submission（先解包）、read_text（读文件）、check_python_syntax（语法检查）。
+注意：unpack_submission 的 zip_path 参数必须是上面这个完整路径，不要只写文件名。
+
+可用工具：unpack_submission（先解包）、list_files（看目录结构）、read_text（读 README / 源码）、
+search_text（搜关键词）、check_python_syntax（语法检查）、read_docx_headings（docx 标题结构）、
+check_filename_rules（报告文件名学号）、check_requirements（依赖清单）。
 
 要求：
-1. 先解包，看清目录结构里有什么、缺什么；
-2. 如发现代码文件，做一次语法检查；
-3. 如 README 或报告存在，读一下有没有"运行方法"和必要章节；
-4. 最后分条给出结论：发现的问题 / 依据 / 修复建议。
+1. 先解包（用上面的完整路径），看清目录结构里有什么、缺什么；
+2. 用 list_files 和 search_text 找到 README 和报告 .docx；
+3. 用 check_python_syntax 检查所有 .py；
+4. 用 read_docx_headings 看报告章节是否齐全；
+5. 用 check_filename_rules / check_requirements 跑两个快速检查；
+6. 最后分条给出结论：发现的问题 / 依据（引用观察原文）/ 严重度。
 """
 
 
@@ -128,7 +134,7 @@ def check(
         console.print(f"[red]找不到文件：{zip_path}[/red]")
         raise typer.Exit(code=2)
 
-    task = TASK_TEMPLATE.format(zip_name=zip_path.name)
+    task = TASK_TEMPLATE.format(zip_path=str(zip_path))
     toolbox = LocalToolbox()
     try:
         if mock or backend == "mock":
