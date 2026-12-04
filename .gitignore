@@ -29,6 +29,10 @@ traces/*.jsonl
 bench/cases/*.zip
 bench/results/
 
+# 本地产物
+reports/
+.pytest_cache/
+
 # OS
 .DS_Store
 Thumbs.db

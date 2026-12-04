@@ -1,0 +1,178 @@
+"""命令行入口：precheck check / trace / version。
+
+一个入口原则：CLI 只负责"组装内核 + 读 trace 渲染"，
+所有判断逻辑都在 kernel/loop.py 里 —— Day 8 的 HTTP API 和 Web 复用同一套组装。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from .config import load_settings
+from .kernel.budget import Budget
+from .kernel.loop import AgentLoop
+from .llm.base import Step, ToolCall
+from .llm.client import MockProvider, build_provider
+from .tools.base import LocalToolbox
+from .trace.recorder import TraceRecorder
+
+app = typer.Typer(add_completion=False, help="Precheck Agent · 课程设计提交包预检")
+console = Console()
+
+TASK_TEMPLATE = """请检查提交包 {zip_name} 是否符合课程设计的交付要求。
+
+可用工具：unpack_submission（先解包）、read_text（读文件）、check_python_syntax（语法检查）。
+
+要求：
+1. 先解包，看清目录结构里有什么、缺什么；
+2. 如发现代码文件，做一次语法检查；
+3. 如 README 或报告存在，读一下有没有"运行方法"和必要章节；
+4. 最后分条给出结论：发现的问题 / 依据 / 修复建议。
+"""
+
+
+def _mock_script(zip_path: Path) -> list[Step]:
+    """--mock 的固定脚本：不联网，只为验证内核通路。"""
+    return [
+        Step(thought="先解包看目录结构。", tool_calls=[ToolCall("unpack_submission", {"zip_path": str(zip_path)})]),
+        Step(thought="再看代码有没有语法错误。", tool_calls=[ToolCall("check_python_syntax", {})]),
+        Step(thought="信息够了，给结论。", final="（离线 mock）已完成解包与语法检查，结论见上方观察。"),
+    ]
+
+
+def _render_trace(trace_path: Path) -> None:
+    events = TraceRecorder.read(trace_path)
+    table = Table(title=f"trace · {trace_path.name}", show_lines=True)
+    table.add_column("#", justify="right", width=3)
+    table.add_column("phase", width=12)
+    table.add_column("内容")
+
+    for i, ev in enumerate(events, 1):
+        phase = ev.get("phase", "?")
+        if phase == "thought":
+            body = ev.get("thought", "")
+        elif phase == "action":
+            body = f"{ev.get('name')}({ev.get('args')}) → {ev.get('status')}"
+        elif phase == "observation":
+            body = str(ev.get("text", ""))[:400]
+        elif phase == "task":
+            body = str(ev.get("task", ""))[:200]
+        elif phase == "final":
+            body = f"[{ev.get('status')}] {str(ev.get('answer', ''))[:400]}"
+        else:
+            body = str(ev)
+        style = {"thought": "cyan", "action": "yellow", "observation": "green", "final": "magenta"}.get(phase)
+        table.add_row(str(i), phase, body, style=style)
+
+    console.print(table)
+
+
+def _write_report(trace_path: Path, report_path: Path, task: str) -> None:
+    events = TraceRecorder.read(trace_path)
+    final = next((e for e in events if e.get("phase") == "final"), {})
+    lines = [
+        "# 预检报告（Day 2 骨架版）",
+        "",
+        f"- trace_id：`{trace_path.stem}`",
+        f"- 状态：**{final.get('status', '?')}**",
+        f"- 步数：{final.get('steps', '?')}　token：{final.get('tokens', '?')}",
+        "",
+        "## 任务",
+        "",
+        "```text",
+        task.strip(),
+        "```",
+        "",
+        "## 结论",
+        "",
+        str(final.get("answer", "（没有结论）")),
+        "",
+        "## 执行时间线",
+        "",
+        "| # | phase | 内容 |",
+        "|---|---|---|",
+    ]
+    for i, ev in enumerate(events, 1):
+        phase = ev.get("phase", "?")
+        if phase == "thought":
+            body = ev.get("thought", "")
+        elif phase == "action":
+            body = f"{ev.get('name')}({ev.get('args')}) → {ev.get('status')}"
+        elif phase == "observation":
+            body = str(ev.get("text", ""))
+        elif phase == "final":
+            body = f"{ev.get('status')}：{ev.get('answer', '')}"
+        else:
+            body = str(ev.get("task", ""))[:100]
+        lines.append(f"| {i} | {phase} | {body.replace('|', '/')[:300]} |")
+
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@app.command()
+def check(
+    zip_path: Path = typer.Argument(..., help="提交包 zip 路径"),
+    mock: bool = typer.Option(False, "--mock", help="离线自检：用固定脚本代替真实模型"),
+    backend: Optional[str] = typer.Option(None, "--backend", help="deepseek / qwen / ollama / mock"),
+    max_steps: int = typer.Option(12, "--max-steps", help="最大步数预算"),
+    report: Optional[Path] = typer.Option(None, "--report", help="把报告写到指定 markdown 路径"),
+) -> None:
+    """对一个提交包跑一次预检。"""
+    if not zip_path.exists():
+        console.print(f"[red]找不到文件：{zip_path}[/red]")
+        raise typer.Exit(code=2)
+
+    task = TASK_TEMPLATE.format(zip_name=zip_path.name)
+    toolbox = LocalToolbox()
+    try:
+        if mock or backend == "mock":
+            provider = MockProvider(_mock_script(zip_path))
+        else:
+            provider = build_provider(load_settings(backend))
+
+        loop = AgentLoop(provider, toolbox, recorder=TraceRecorder(), budget=Budget(max_steps=max_steps))
+        result = loop.run(task)
+    finally:
+        toolbox.close()
+
+    _render_trace(result.trace_path)
+    console.print(
+        Panel(
+            result.answer,
+            title=f"结论 · {result.status} · {result.steps} 步 · {result.tokens} tokens",
+            border_style="green" if result.ok else "red",
+        )
+    )
+    console.print(f"[dim]trace 已落盘：{result.trace_path}[/dim]")
+
+    if report:
+        _write_report(result.trace_path, report, task)
+        console.print(f"[dim]报告已写入：{report}[/dim]")
+
+    if not result.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def trace(path: Path = typer.Argument(..., help="trace jsonl 路径")) -> None:
+    """回放一份 trace（答辩演示用）。"""
+    if not path.exists():
+        console.print(f"[red]找不到 trace：{path}[/red]")
+        raise typer.Exit(code=2)
+    _render_trace(path)
+
+
+@app.command()
+def version() -> None:
+    """打印版本。"""
+    console.print("precheck-agent 0.1.0（Day 2 内核骨架）")
+
+
+if __name__ == "__main__":
+    app()
