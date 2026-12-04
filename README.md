@@ -71,7 +71,7 @@ src/precheck/
   rules/       12 条规则 checklist.yaml + 引擎
   api.py       FastAPI + SSE
   cli.py       Typer CLI
-mcp_servers/   MCP Server（stdio）
+src/precheck/mcp/  MCP Server（stdio）+ approval 审批回滚
 bench/         基准集 + 真值校验 + 确定性空跑 + 消融实验
 docs/          过程文档（00 规则 / 01 竞品 / 06 开发日志 …）
 demo/          录屏、截图
@@ -84,7 +84,7 @@ tests/         27 项离线测试
 | 老师要求 | 我的实现 |
 |---|---|
 | ① T-A-O 工作循环 | `kernel/loop.py` 显式状态机，三终止条件 |
-| ② MCP + 工具调用 | `mcp_servers/precheck_server.py` 8 工具，动态发现 |
+| ② MCP + 工具调用 | `src/precheck/mcp/server.py` 8 工具，动态发现 |
 | ③ 多入口 | CLI / HTTP API / Web 共用同一个 Runtime |
 | ④ Super Agent 加分 | 4 子 Agent + 黑板 + 降级 + 自适应路由 |
 

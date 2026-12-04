@@ -189,7 +189,8 @@ def main() -> int:
     if failures:
         print(f"空跑失败：{failures} 个 case 与真值不一致 —— 先修真值或判定逻辑，别急着跑消融。")
         return 1
-    print("确定性规则空跑通过：4 个 case 的命中集合与真值完全一致。")
+    total = len(list(CASES.glob("*-truth.yaml")))
+    print(f"确定性规则空跑通过：{total} 个 case 的命中集合与真值完全一致。")
     return 0
 
 
