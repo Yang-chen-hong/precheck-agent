@@ -1,18 +1,20 @@
-"""工具箱抽象 + Day 2 的本地实现。
+"""工具箱抽象 + 本地实现（8 工具，与 Day 3 的 MCP Server 共用同一批函数）。
 
 内核只依赖 `list_tools()` 和 `call()` 两个方法：
-- Day 2：LocalToolbox，直接调 Python 函数；
-- Day 5：MCPToolbox，通过 stdio 连 MCP Server，接口一模一样；
+- 本地模式：LocalToolbox，直接调 Python 函数；
+- Day 3：MCPToolbox，通过 stdio 连 MCP Server，接口一模一样；
 - 换实现不用改 loop.py —— 这就是"工具层可替换"的证据。
 
 安全要点（答辩会被问）：
 1. zip 解包做 zip-slip 防护，任何成员解析后必须仍在沙箱目录内；
-2. read_text 限制在解包目录内，禁止 ../ 逃逸；
-3. 所有工具只读用户文件，写操作（apply_fix）留到 Day 5 并走审批。
+2. read_text / read_docx 限制在解包目录内，禁止 ../ 逃逸；
+3. 所有工具只读用户文件，写操作（apply_fix）留到审批机制上线后并走审批。
 """
 from __future__ import annotations
 
 import ast
+import os
+import re
 import shutil
 import tempfile
 import zipfile
@@ -25,6 +27,10 @@ from ..llm.base import ToolSpec
 class ToolBox(Protocol):
     def list_tools(self) -> list[ToolSpec]: ...
     def call(self, name: str, args: dict[str, Any]) -> str: ...
+
+
+# 学号规则：8 位及以上连续数字（沿用 R06 的口径）
+RE_STUDENT_ID = re.compile(r"\d{8,}")
 
 
 class LocalToolbox:
@@ -41,8 +47,13 @@ class LocalToolbox:
             },
         ),
         ToolSpec(
+            name="list_files",
+            description="列出提交包内全部文件（相对路径 + 大小）。解包后想再看一遍目录结构时用。",
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
             name="read_text",
-            description="读取提交包内某个文本文件的内容（最多 2000 字）。",
+            description="读取提交包内某个文本文件的内容（默认最多 2000 字）。适合 README / requirements / .py。",
             parameters={
                 "type": "object",
                 "properties": {
@@ -53,8 +64,39 @@ class LocalToolbox:
             },
         ),
         ToolSpec(
+            name="search_text",
+            description="在提交包的文本文件里搜关键词，返回 文件:行号:内容。找'运行方法'这类章节时先用它。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "keyword": {"type": "string", "description": "要搜的关键词"},
+                    "glob": {"type": "string", "description": "文件过滤通配符，如 *.md", "default": "**/*"},
+                },
+                "required": ["keyword"],
+            },
+        ),
+        ToolSpec(
             name="check_python_syntax",
             description="对提交包内所有 .py 做语法检查，返回语法错误的文件与行号。",
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
+            name="read_docx_headings",
+            description="解析一个 .docx 的标题层级和段落统计，判断报告章节是否齐全。",
+            parameters={
+                "type": "object",
+                "properties": {"rel_path": {"type": "string", "description": "docx 相对路径"}},
+                "required": ["rel_path"],
+            },
+        ),
+        ToolSpec(
+            name="check_filename_rules",
+            description="检查报告类文件（.docx/.pdf）文件名是否含学号（8 位以上数字）。",
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
+            name="check_requirements",
+            description="检查 requirements.txt：是否存在、是否为空、有几条依赖。",
             parameters={"type": "object", "properties": {}},
         ),
     ]
@@ -72,12 +114,26 @@ class LocalToolbox:
     def call(self, name: str, args: dict[str, Any]) -> str:
         handlers = {
             "unpack_submission": self._unpack,
+            "list_files": self._list_files,
             "read_text": self._read_text,
+            "search_text": self._search_text,
             "check_python_syntax": self._check_syntax,
+            "read_docx_headings": self._read_docx_headings,
+            "check_filename_rules": self._check_filename_rules,
+            "check_requirements": self._check_requirements,
         }
         if name not in handlers:
             raise KeyError(f"未知工具 {name}")
         return handlers[name](**args)
+
+    # ---------- 路径安全 ----------
+
+    def _resolve_in_root(self, rel_path: str) -> Path:
+        """把相对路径解析到沙箱内，越界（../ 逃逸）直接拒绝。"""
+        target = (self.root / rel_path).resolve()
+        if not str(target).startswith(str(self.root.resolve())):
+            raise ValueError(f"路径越界，拒绝访问：{rel_path}")
+        return target
 
     # ---------- 具体实现 ----------
 
@@ -108,16 +164,46 @@ class LocalToolbox:
                 lines.append(f"  {rel}  ({path.stat().st_size}B)")
         return "\n".join(lines[:60])
 
+    def _list_files(self) -> str:
+        files = sorted(p for p in self.root.rglob("*") if p.is_file())
+        if not files:
+            return "提交包为空（还没解包？先调 unpack_submission）"
+        lines = [f"共 {len(files)} 个文件："]
+        lines += [f"  {p.relative_to(self.root).as_posix()}  ({p.stat().st_size}B)" for p in files]
+        return "\n".join(lines[:60])
+
     def _read_text(self, rel_path: str, max_chars: int = 2000) -> str:
-        target = (self.root / rel_path).resolve()
-        if not str(target).startswith(str(self.root.resolve())):
-            raise ValueError("路径越界，拒绝读取")
+        target = self._resolve_in_root(rel_path)
         if not target.exists():
             raise FileNotFoundError(f"文件不存在：{rel_path}")
         text = target.read_text(encoding="utf-8", errors="replace")
         if len(text) > max_chars:
             return text[:max_chars] + f"\n...（已截断，原文 {len(text)} 字）"
         return text
+
+    def _search_text(self, keyword: str, glob: str = "**/*") -> str:
+        if not keyword:
+            raise ValueError("keyword 不能为空")
+        hits: list[str] = []
+        for path in sorted(self.root.rglob(glob.replace("\\", "/"))):
+            if not path.is_file():
+                continue
+            # 二进制后缀跳过，docx/pdf 另有专门工具
+            if path.suffix.lower() in {".docx", ".pdf", ".zip", ".png", ".jpg"}:
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if keyword.lower() in line.lower():
+                    rel = path.relative_to(self.root).as_posix()
+                    hits.append(f"{rel}:{lineno}: {line.strip()[:120]}")
+                    if len(hits) >= 30:
+                        return f"命中 {len(hits)} 条（截断）：\n" + "\n".join(hits)
+        if not hits:
+            return f"未找到关键词「{keyword}」"
+        return f"命中 {len(hits)} 条：\n" + "\n".join(hits)
 
     def _check_syntax(self) -> str:
         py_files = sorted(self.root.rglob("*.py"))
@@ -133,6 +219,59 @@ class LocalToolbox:
         if not errors:
             return f"语法检查通过：{len(py_files)} 个 .py 文件全部可解析"
         return "发现语法错误：\n" + "\n".join(errors)
+
+    def _read_docx_headings(self, rel_path: str) -> str:
+        target = self._resolve_in_root(rel_path)
+        if not target.exists():
+            raise FileNotFoundError(f"文件不存在：{rel_path}")
+        if target.suffix.lower() != ".docx":
+            raise ValueError(f"不是 .docx：{rel_path}")
+        try:
+            from docx import Document
+            doc = Document(str(target))
+        except Exception as exc:  # noqa: BLE001 - 坏 docx 是常见缺陷，报成可读信息
+            return f"[BAD DOCX] 无法解析 {rel_path}：{type(exc).__name__}: {exc}"
+
+        headings, para_count, char_count = [], 0, 0
+        for para in doc.paragraphs:
+            text = para.text.strip()
+            char_count += len(text)
+            if not text:
+                continue
+            para_count += 1
+            if para.style.name.startswith("Heading"):
+                level = para.style.name.replace("Heading ", "")
+                headings.append(f"  H{level} {text}")
+        if not headings:
+            headings.append("  （没有任何标题样式 —— 报告可能缺章节结构）")
+        return (
+            f"{rel_path}：{para_count} 个非空段落，共 {char_count} 字\n"
+            f"标题结构：\n" + "\n".join(headings[:30])
+        )
+
+    def _check_filename_rules(self) -> str:
+        reports = [
+            p for p in self.root.rglob("*")
+            if p.is_file() and p.suffix.lower() in {".docx", ".pdf"}
+        ]
+        if not reports:
+            return "没找到任何报告类文件（.docx/.pdf）"
+        lines = []
+        for p in reports:
+            rel = p.relative_to(self.root).as_posix()
+            ok = bool(RE_STUDENT_ID.search(p.name))
+            lines.append(f"  {'[OK]' if ok else '[FAIL]'} {rel}" + ("" if ok else "  ← 文件名不含学号"))
+        return "报告文件名检查：\n" + "\n".join(lines)
+
+    def _check_requirements(self) -> str:
+        target = self._resolve_in_root("requirements.txt")
+        if not target.exists():
+            return "[FAIL] requirements.txt 不存在"
+        text = target.read_text(encoding="utf-8", errors="replace")
+        deps = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if not deps:
+            return "[FAIL] requirements.txt 存在但是空的"
+        return f"[OK] requirements.txt 存在，{len(deps)} 条依赖：\n" + "\n".join(f"  {d}" for d in deps[:20])
 
     # ---------- 清理 ----------
 
