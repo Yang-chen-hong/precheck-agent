@@ -1,0 +1,9 @@
+case: case-10
+zip: case-10_messy_name.zip
+description: 命名混乱 + 目录不规范：报告无学号、源码在 code/
+expected_defect_count: 2
+defects:
+- rule: R04
+  desc: 源代码目录为 code/，不是 src/
+- rule: R06
+  desc: 报告文件名「报告.docx」不含学号

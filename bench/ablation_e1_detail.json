@@ -65,6 +65,102 @@
   },
   {
     "config": "rules",
+    "case": "case-05",
+    "tp": 1,
+    "n_pred": 1,
+    "n_truth": 5,
+    "recall": 0.2,
+    "precision": 1.0,
+    "missing": [
+      "R07",
+      "R08",
+      "R09",
+      "R10"
+    ],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
+    "case": "case-06",
+    "tp": 3,
+    "n_pred": 3,
+    "n_truth": 3,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
+    "case": "case-07",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
+    "case": "case-08",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
+    "case": "case-09",
+    "tp": 1,
+    "n_pred": 1,
+    "n_truth": 1,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
+    "case": "case-10",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
+    "case": "case-11",
+    "tp": 3,
+    "n_pred": 3,
+    "n_truth": 3,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 0,
+    "steps": 0
+  },
+  {
+    "config": "rules",
     "case": "healthy",
     "tp": 0,
     "n_pred": 0,
@@ -138,6 +234,101 @@
   },
   {
     "config": "llm",
+    "case": "case-05",
+    "tp": 5,
+    "n_pred": 6,
+    "n_truth": 5,
+    "recall": 1.0,
+    "precision": 0.8333333333333334,
+    "missing": [],
+    "extra": [
+      "R19"
+    ],
+    "tokens": 1052,
+    "steps": 1
+  },
+  {
+    "config": "llm",
+    "case": "case-06",
+    "tp": 3,
+    "n_pred": 3,
+    "n_truth": 3,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 1120,
+    "steps": 1
+  },
+  {
+    "config": "llm",
+    "case": "case-07",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 1205,
+    "steps": 1
+  },
+  {
+    "config": "llm",
+    "case": "case-08",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 1215,
+    "steps": 1
+  },
+  {
+    "config": "llm",
+    "case": "case-09",
+    "tp": 1,
+    "n_pred": 1,
+    "n_truth": 1,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 1181,
+    "steps": 1
+  },
+  {
+    "config": "llm",
+    "case": "case-10",
+    "tp": 2,
+    "n_pred": 3,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 0.6666666666666666,
+    "missing": [],
+    "extra": [
+      "R19"
+    ],
+    "tokens": 1157,
+    "steps": 1
+  },
+  {
+    "config": "llm",
+    "case": "case-11",
+    "tp": 3,
+    "n_pred": 3,
+    "n_truth": 3,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 1047,
+    "steps": 1
+  },
+  {
+    "config": "llm",
     "case": "healthy",
     "tp": 0,
     "n_pred": 0,
@@ -159,8 +350,8 @@
     "precision": 1.0,
     "missing": [],
     "extra": [],
-    "tokens": 10651,
-    "steps": 5
+    "tokens": 24399,
+    "steps": 8
   },
   {
     "config": "hybrid",
@@ -172,7 +363,7 @@
     "precision": 1.0,
     "missing": [],
     "extra": [],
-    "tokens": 11427,
+    "tokens": 11428,
     "steps": 5
   },
   {
@@ -185,8 +376,8 @@
     "precision": 1.0,
     "missing": [],
     "extra": [],
-    "tokens": 10728,
-    "steps": 5
+    "tokens": 13097,
+    "steps": 6
   },
   {
     "config": "hybrid",
@@ -198,8 +389,99 @@
     "precision": null,
     "missing": [],
     "extra": [],
-    "tokens": 19417,
-    "steps": 7
+    "tokens": 23695,
+    "steps": 8
+  },
+  {
+    "config": "hybrid",
+    "case": "case-05",
+    "tp": 5,
+    "n_pred": 5,
+    "n_truth": 5,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 12681,
+    "steps": 6
+  },
+  {
+    "config": "hybrid",
+    "case": "case-06",
+    "tp": 3,
+    "n_pred": 3,
+    "n_truth": 3,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 9842,
+    "steps": 5
+  },
+  {
+    "config": "hybrid",
+    "case": "case-07",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 10128,
+    "steps": 5
+  },
+  {
+    "config": "hybrid",
+    "case": "case-08",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 10599,
+    "steps": 5
+  },
+  {
+    "config": "hybrid",
+    "case": "case-09",
+    "tp": 1,
+    "n_pred": 1,
+    "n_truth": 1,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 12437,
+    "steps": 6
+  },
+  {
+    "config": "hybrid",
+    "case": "case-10",
+    "tp": 2,
+    "n_pred": 2,
+    "n_truth": 2,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 13249,
+    "steps": 6
+  },
+  {
+    "config": "hybrid",
+    "case": "case-11",
+    "tp": 3,
+    "n_pred": 3,
+    "n_truth": 3,
+    "recall": 1.0,
+    "precision": 1.0,
+    "missing": [],
+    "extra": [],
+    "tokens": 10088,
+    "steps": 5
   },
   {
     "config": "hybrid",
@@ -211,7 +493,7 @@
     "precision": null,
     "missing": [],
     "extra": [],
-    "tokens": 9957,
-    "steps": 5
+    "tokens": 19475,
+    "steps": 7
   }
 ]

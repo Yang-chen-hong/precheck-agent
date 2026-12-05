@@ -1,0 +1,9 @@
+case: case-08
+zip: case-08_junk_gbk.zip
+description: 其余合规，但包里有缓存文件、且存在非 UTF-8 源码
+expected_defect_count: 2
+defects:
+- rule: R14
+  desc: 提交包内含 __pycache__ 缓存目录
+- rule: R17
+  desc: src/gbk_notes.py 为 GBK 编码，非 UTF-8

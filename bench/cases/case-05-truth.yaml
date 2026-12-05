@@ -1,0 +1,15 @@
+case: case-05
+zip: case-05_empty_report.zip
+description: 结构齐全但报告是空壳 —— 检验「报告过短」与语义章节缺失
+expected_defect_count: 5
+defects:
+- rule: R20
+  desc: 报告只写了标题，正文不足 100 字
+- rule: R07
+  desc: 报告缺「实验目的」章节
+- rule: R08
+  desc: 报告缺「实验原理」章节
+- rule: R09
+  desc: 报告缺「实现过程」章节
+- rule: R10
+  desc: 报告缺「结果分析/总结」章节

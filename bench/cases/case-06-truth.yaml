@@ -1,0 +1,11 @@
+case: case-06
+zip: case-06_bad_structure.zip
+description: 内容好、结构差 —— 报告五章齐全，但源码在 code/、无 requirements、无 docs/
+expected_defect_count: 3
+defects:
+- rule: R03
+  desc: 缺少 requirements.txt
+- rule: R04
+  desc: 源代码目录为 code/，不是 src/
+- rule: R21
+  desc: 缺少 docs/ 过程文档目录

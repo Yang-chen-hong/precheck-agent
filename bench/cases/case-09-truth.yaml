@@ -1,0 +1,7 @@
+case: case-09
+zip: case-09_nested_zip.zip
+description: 其余合规，但包内嵌了一个未解压的 assets.zip
+expected_defect_count: 1
+defects:
+- rule: R15
+  desc: 提交包内含未解压的 assets.zip

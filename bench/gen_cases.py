@@ -9,6 +9,7 @@
 """
 import ast
 import io
+import shutil
 import sys
 import tempfile
 import zipfile
@@ -153,6 +154,79 @@ def make_case_04(case_dir):
     make_healthy(inner)
 
 
+
+def _replace_report(case_dir, sections, name="202530224014_杨陈宏_实验报告.docx"):
+    """把 healthy 的报告换掉（保留 report/ 目录结构）。"""
+    report_dir = case_dir / "report"
+    for old in report_dir.glob("*.docx"):
+        old.unlink()
+    _make_docx(report_dir / name, sections)
+
+
+def make_case_05(case_dir):
+    """结构齐全，但报告是空壳：只写了标题，正文 < 100 字。"""
+    make_healthy(case_dir)
+    _replace_report(case_dir, [(1, "报告")])
+
+
+def make_case_06(case_dir):
+    """内容好、结构差：报告五章齐全，但源码在 code/、无 requirements、无 docs/。"""
+    make_healthy(case_dir)
+    (case_dir / "src").rename(case_dir / "code")
+    (case_dir / "requirements.txt").unlink()
+    shutil.rmtree(case_dir / "docs")
+
+
+def make_case_07(case_dir):
+    """其余合规，但代码里硬编码了密钥和 Windows 绝对路径。"""
+    make_healthy(case_dir)
+    main = case_dir / "src" / "main.py"
+    main.write_text(
+        main.read_text(encoding="utf-8")
+        + "\nAPI_KEY = \"sk-abcdefghijklmnopqrstuvwxyz\"\n"
+        + "DATA = \"C:\\\\data\\\\input.csv\"\n",
+        encoding="utf-8")
+
+
+def make_case_08(case_dir):
+    """其余合规，但包里有缓存文件、且存在一个 GBK 编码的源码文件。"""
+    make_healthy(case_dir)
+    cache = case_dir / "__pycache__"
+    cache.mkdir()
+    (cache / "main.cpython-313.pyc").write_bytes(b"\x00\x01\x02")
+    (case_dir / "src" / "gbk_notes.py").write_bytes("# 中文注释\nprint(1)\n".encode("gbk"))
+
+
+def make_case_09(case_dir):
+    """其余合规，但包里嵌了一个没解压的 assets.zip。"""
+    make_healthy(case_dir)
+    with zipfile.ZipFile(case_dir / "assets.zip", "w") as zf:
+        zf.writestr("data.txt", "hello")
+
+
+def make_case_10(case_dir):
+    """命名混乱 + 目录不规范：报告无学号、源码在 code/。"""
+    make_healthy(case_dir)
+    (case_dir / "src").rename(case_dir / "code")
+    body = "这一段是正文，用来保证报告超过 100 字，避免触发 R20。"
+    _replace_report(
+        case_dir,
+        [(1, "实验目的"), (0, body), (1, "实验原理"), (0, body),
+         (1, "实现过程"), (0, body), (1, "结果分析"), (0, body),
+         (1, "总结"), (0, body)],
+        name="报告.docx",
+    )
+
+
+def make_case_11(case_dir):
+    """README 缺概述 + 缺 docs/ + 源码没有入口。"""
+    make_healthy(case_dir)
+    (case_dir / "README.md").write_text(
+        "# 作业\n\n## 运行方法\n```bash\npython src/main.py\n```\n", encoding="utf-8")
+    shutil.rmtree(case_dir / "docs")
+    (case_dir / "src" / "main.py").write_text("print('run')\n", encoding="utf-8")
+
+
 def pack(case_dir, zip_path):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in case_dir.rglob("*"):
@@ -222,6 +296,13 @@ def main():
     build("case-02", make_case_02, "case-02_medium.zip")
     build("case-03", make_case_03, "case-03_severe.zip")
     build("case-04", make_case_04, "case-04_nested.zip")
+    build("case-05", make_case_05, "case-05_empty_report.zip")
+    build("case-06", make_case_06, "case-06_bad_structure.zip")
+    build("case-07", make_case_07, "case-07_secret.zip")
+    build("case-08", make_case_08, "case-08_junk_gbk.zip")
+    build("case-09", make_case_09, "case-09_nested_zip.zip")
+    build("case-10", make_case_10, "case-10_messy_name.zip")
+    build("case-11", make_case_11, "case-11_no_entry.zip")
 
     if "--verify" in sys.argv:
         print("\n=== 自检 healthy 包 ===")

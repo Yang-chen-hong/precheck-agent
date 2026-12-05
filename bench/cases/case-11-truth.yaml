@@ -1,0 +1,11 @@
+case: case-11
+zip: case-11_no_entry.zip
+description: README 缺概述 + 缺 docs/ + 源码没有入口
+expected_defect_count: 3
+defects:
+- rule: R21
+  desc: 缺少 docs/ 过程文档目录
+- rule: R22
+  desc: README 无「项目概述/简介」章节
+- rule: R23
+  desc: src/main.py 只有一句 print，无 main()/入口判断

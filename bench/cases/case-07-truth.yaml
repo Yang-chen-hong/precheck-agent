@@ -1,0 +1,9 @@
+case: case-07
+zip: case-07_secret.zip
+description: 其余合规，但代码里硬编码了密钥和绝对路径
+expected_defect_count: 2
+defects:
+- rule: R12
+  desc: src/main.py 硬编码 API_KEY（sk- 开头长串）
+- rule: R18
+  desc: src/main.py 硬编码 Windows 绝对路径
