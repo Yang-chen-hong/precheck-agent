@@ -1,0 +1,441 @@
+"""规则引擎 —— 确定性层（deterministic）。
+
+职责边界（答辩重点）：
+- 这里只做"能用代码判定、零误报"的检查：文件在不在、语法过不过、字数够不够；
+- 内容是否"讲清楚了实验原理"这类主观判断，交给 semantic 层（LLM + Tool calling），
+  因为规则写不出来，硬写就是误报机器；
+- 两层结果在 report.py 里合并，并各自标注来源与置信度。
+
+为什么不用 Agent 跑这些检查：
+  确定性的东西让模型去判断，只会引入幻觉与 token 成本。
+  Agent 的价值在"自主决定查什么、查到问题后怎么办"，不在"数文件个数"。
+
+用法：
+    from precheck.rules.engine import RuleEngine, load_submission
+    root, meta = load_submission(zip_path)
+    findings = RuleEngine().run(root)
+"""
+from __future__ import annotations
+
+import ast
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+import yaml
+
+from . import RULES_FILE
+
+# ---------- 数据结构 ----------
+
+
+@dataclass
+class Finding:
+    """一条规则的判定结果。"""
+
+    rule_id: str
+    severity: str
+    desc: str
+    status: str  # violated / passed / skipped
+    evidence: str = ""
+    check_type: str = "deterministic"
+
+    @property
+    def violated(self) -> bool:
+        return self.status == "violated"
+
+
+@dataclass
+class SubmissionMeta:
+    file_count: int
+    total_bytes: int
+    root_name: str
+
+
+# ---------- 常量 ----------
+
+# 学号：≥8 位连续数字（和 R06 口径一致）
+RE_STUDENT_ID = re.compile(r"\d{8,}")
+# 疑似密钥：sk- 开头的长串、password/token/secret 后跟字符串字面量
+RE_SECRET = re.compile(
+    r"(sk-[A-Za-z0-9_\-]{16,})"
+    r"|((?:password|passwd|pwd|token|secret|api_key)\s*=\s*['\"][^'\"]{6,}['\"])",
+    re.IGNORECASE,
+)
+# 硬编码绝对路径
+RE_ABS_PATH = re.compile(r"(['\"])([A-Za-z]:\\\\|[A-Za-z]:/|/home/|/Users/|/root/)")
+# 入口函数
+RE_MAIN_FUNC = re.compile(r"^def\s+main\s*\(", re.MULTILINE)
+
+TEXT_SUFFIXES = {".py"}
+JUNK_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", ".idea", ".venv", "node_modules", ".pytest_cache"}
+
+
+# ---------- 解包 ----------
+
+
+def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
+    """解包到临时目录（zip-slip 防护），返回根目录与元信息。
+
+    调用方负责在自己的临时目录生命周期内使用返回的 root。
+    这里用 tempfile.mkdtemp 而不是 TemporaryDirectory，是因为返回值要跨函数使用。
+    """
+    import tempfile
+    import shutil
+
+    tmp = Path(tempfile.mkdtemp(prefix="precheck-scan-"))
+    root = tmp / "submission"
+    root.mkdir()
+
+    total = 0
+    count = 0
+    with zipfile.ZipFile(zip_path) as zf:
+        for member in zf.infolist():
+            if member.is_dir():
+                continue
+            target = (root / member.filename).resolve()
+            if not target.is_relative_to(root.resolve()):
+                raise ValueError(f"检测到 zip-slip，拒绝解包：{member.filename}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(member) as src, target.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            total += member.file_size
+            count += 1
+
+    return _norm_root(root), SubmissionMeta(file_count=count, total_bytes=total, root_name=root.name)
+
+
+def _norm_root(root: Path) -> Path:
+    """zip 里如果只套了一个目录，自动下钻。"""
+    entries = list(root.iterdir())
+    dirs = [p for p in entries if p.is_dir()]
+    files = [p for p in entries if p.is_file()]
+    if not files and len(dirs) == 1:
+        return dirs[0]
+    return root
+
+
+# ---------- 小工具 ----------
+
+
+def _root_file(root: Path, name: str) -> Path | None:
+    for p in root.iterdir():
+        if p.is_file() and p.name.lower() == name.lower():
+            return p
+    return None
+
+
+def _py_files(root: Path) -> list[Path]:
+    return sorted(p for p in root.rglob("*.py") if p.is_file())
+
+
+def _read(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+
+def _reports(root: Path, patterns: list[str]) -> list[Path]:
+    return [
+        p for p in root.rglob("*")
+        if p.is_file() and any(p.match(pat) for pat in patterns)
+    ]
+
+
+# ---------- 检查实现（返回 (status, evidence)） ----------
+# status: violated / passed / skipped
+
+Result = tuple[str, str]
+
+
+def c_file_exists(root: Path, rule: dict) -> Result:
+    p = _root_file(root, rule["target"])
+    if p is None:
+        return "violated", f"根目录没有 {rule['target']}"
+    return "passed", f"找到 {p.name}"
+
+
+def c_keyword_in_file(root: Path, rule: dict) -> Result:
+    p = _root_file(root, rule["target"])
+    if p is None:
+        return "skipped", f"{rule['target']} 不存在，由 R01 报告"
+    text = _read(p).lower()
+    hits = [k for k in rule.get("keywords", []) if k.lower() in text]
+    if not hits:
+        return "violated", f"{rule['target']} 中未找到任一关键词：{'/'.join(rule.get('keywords', [])[:4])}"
+    return "passed", f"命中关键词：{hits[0]}"
+
+
+def c_file_not_empty(root: Path, rule: dict) -> Result:
+    p = _root_file(root, rule["target"])
+    if p is None:
+        return "violated", f"缺少 {rule['target']}"
+    text = _read(p).strip()
+    if not text:
+        return "violated", f"{rule['target']} 存在但内容为空"
+    return "passed", f"{rule['target']} 有 {len(text.splitlines())} 行内容"
+
+
+def c_dir_exists(root: Path, rule: dict) -> Result:
+    target = rule["target"].rstrip("/")
+    if (root / target).is_dir():
+        return "passed", f"存在 {target}/"
+    dirs = [p.name for p in root.iterdir() if p.is_dir()]
+    return "violated", f"没有 {target}/（现有目录：{', '.join(dirs) or '无'}）"
+
+
+def c_glob_exists(root: Path, rule: dict) -> Result:
+    files = _py_files(root)
+    if not files:
+        return "violated", "提交包内没有任何 .py 文件"
+    return "passed", f"{len(files)} 个 .py 文件"
+
+
+def c_filename_regex(root: Path, rule: dict) -> Result:
+    reports = _reports(root, rule.get("target_pattern") or ["*.docx", "*.pdf"])
+    if not reports:
+        return "skipped", "没有报告类文件"
+    bad = [p for p in reports if not RE_STUDENT_ID.search(p.as_posix())]
+    if bad:
+        return "violated", "文件名/目录不含学号：" + ", ".join(p.name for p in bad[:3])
+    return "passed", f"{len(reports)} 份报告均含学号"
+
+
+def c_ast_parse(root: Path, rule: dict) -> Result:
+    files = _py_files(root)
+    if not files:
+        return "skipped", "没有 .py 文件，由 R05 报告"
+    errors = []
+    for p in files:
+        try:
+            ast.parse(_read(p), filename=p.name)
+        except SyntaxError as exc:
+            errors.append(f"{p.name}:{exc.lineno}: {exc.msg}")
+    if errors:
+        return "violated", "；".join(errors[:3])
+    return "passed", f"{len(files)} 个文件语法正确"
+
+
+def c_ast_attr_whitelist(root: Path, rule: dict) -> Result:
+    import os
+
+    allowed = set(dir(os.path))
+    hits = []
+    for p in _py_files(root):
+        try:
+            tree = ast.parse(_read(p), filename=p.name)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Attribute):
+                continue
+            owner = node.value
+            if (
+                isinstance(owner, ast.Attribute)
+                and owner.attr == "path"
+                and isinstance(owner.value, ast.Name)
+                and owner.value.id == "os"
+                and node.attr not in allowed
+            ):
+                hits.append(f"{p.name}:{node.lineno}: os.path.{node.attr}")
+    if hits:
+        return "violated", "；".join(hits[:3])
+    return "passed", "标准库调用链无拼写错误"
+
+
+def c_secret_scan(root: Path, rule: dict) -> Result:
+    hits = []
+    for p in _py_files(root):
+        for i, line in enumerate(_read(p).splitlines(), 1):
+            m = RE_SECRET.search(line)
+            if m:
+                masked = m.group(0)[:12] + "***"
+                hits.append(f"{p.name}:{i}: {masked}")
+    if hits:
+        return "violated", "疑似密钥：" + "；".join(hits[:3])
+    return "passed", "未发现硬编码密钥"
+
+
+def c_abs_path_scan(root: Path, rule: dict) -> Result:
+    hits = []
+    for p in _py_files(root):
+        for i, line in enumerate(_read(p).splitlines(), 1):
+            if RE_ABS_PATH.search(line):
+                hits.append(f"{p.name}:{i}")
+    if hits:
+        return "violated", "硬编码绝对路径：" + "、".join(hits[:3])
+    return "passed", "无硬编码绝对路径"
+
+
+def c_has_entrypoint(root: Path, rule: dict) -> Result:
+    files = _py_files(root)
+    if not files:
+        return "skipped", "没有 .py 文件，由 R05 报告"
+    parsed = 0
+    for p in files:
+        text = _read(p)
+        try:
+            ast.parse(text, filename=p.name)
+        except SyntaxError:
+            continue  # 语法错误由 R11 报告
+        parsed += 1
+        if "__main__" in text or RE_MAIN_FUNC.search(text):
+            return "passed", f"{p.name} 有明确入口"
+    if parsed == 0:
+        return "skipped", "所有 .py 都有语法错误，由 R11 报告"
+    return "violated", f"{parsed} 个可解析文件均无 if __name__ == '__main__' 或 main()"
+
+
+def c_utf8_decodable(root: Path, rule: dict) -> Result:
+    bad = []
+    for p in _py_files(root):
+        try:
+            p.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            bad.append(p.name)
+    if bad:
+        return "violated", "非 UTF-8 编码：" + "、".join(bad[:3])
+    return "passed", "所有 .py 均为 UTF-8"
+
+
+def c_doc_openable(root: Path, rule: dict) -> Result:
+    reports = _reports(root, rule.get("target_pattern") or ["*.docx", "*.pdf"])
+    if not reports:
+        return "skipped", "没有报告类文件"
+    bad = []
+    for p in reports:
+        try:
+            if p.suffix.lower() == ".docx":
+                from docx import Document
+                Document(str(p))
+            elif p.suffix.lower() == ".pdf":
+                from pypdf import PdfReader
+                PdfReader(str(p))
+        except Exception as exc:  # noqa: BLE001 - 坏文件是高发缺陷，报成可读信息
+            bad.append(f"{p.name}（{type(exc).__name__}）")
+    if bad:
+        return "violated", "报告打不开（可能是改名的假文件）：" + "、".join(bad[:3])
+    return "passed", f"{len(reports)} 份报告均可打开"
+
+
+def c_docx_min_chars(root: Path, rule: dict) -> Result:
+    reports = [p for p in _reports(root, rule.get("target_pattern") or ["*.docx"])
+               if p.suffix.lower() == ".docx"]
+    if not reports:
+        return "skipped", "没有 .docx 报告"
+    threshold = int(rule.get("min_chars", 100))
+    short = []
+    for p in reports:
+        try:
+            from docx import Document
+            doc = Document(str(p))
+            chars = sum(len(para.text.strip()) for para in doc.paragraphs)
+        except Exception:  # noqa: BLE001 - 打不开由 R19 报告
+            continue
+        if chars < threshold:
+            short.append(f"{p.name}（{chars} 字）")
+    if short:
+        return "violated", f"报告正文不足 {threshold} 字：" + "、".join(short[:3])
+    return "passed", f"报告正文达标（≥{threshold} 字）"
+
+
+def c_no_nested_zip(root: Path, rule: dict) -> Result:
+    nested = [p for p in root.rglob("*.zip") if p.is_file()]
+    if nested:
+        return "violated", "存在未解压的嵌套 zip：" + "、".join(p.name for p in nested[:3])
+    return "passed", "无嵌套 zip"
+
+
+def c_junk_files(root: Path, rule: dict) -> Result:
+    junk = set(rule.get("junk_names") or JUNK_NAMES)
+    hits = [p for p in root.rglob("*") if p.name in junk]
+    if hits:
+        return "violated", "存在临时/缓存文件：" + "、".join(p.name for p in hits[:3])
+    return "passed", "无临时/缓存文件"
+
+
+def c_size_limit(root: Path, rule: dict) -> Result:
+    total = sum(p.stat().st_size for p in root.rglob("*") if p.is_file())
+    limit = int(rule.get("max_bytes", 52428800))
+    if total > limit:
+        return "violated", f"体积 {total/1048576:.1f} MB，超过上限 {limit/1048576:.0f} MB"
+    return "passed", f"体积 {total/1024:.0f} KB"
+
+
+CHECKS: dict[str, Callable[[Path, dict], Result]] = {
+    "file_exists": c_file_exists,
+    "keyword_in_file": c_keyword_in_file,
+    "file_not_empty": c_file_not_empty,
+    "dir_exists": c_dir_exists,
+    "glob_exists": c_glob_exists,
+    "filename_regex": c_filename_regex,
+    "ast_parse": c_ast_parse,
+    "ast_attr_whitelist": c_ast_attr_whitelist,
+    "secret_scan": c_secret_scan,
+    "abs_path_scan": c_abs_path_scan,
+    "has_entrypoint": c_has_entrypoint,
+    "utf8_decodable": c_utf8_decodable,
+    "doc_openable": c_doc_openable,
+    "docx_min_chars": c_docx_min_chars,
+    "no_nested_zip": c_no_nested_zip,
+    "junk_files": c_junk_files,
+    "size_limit": c_size_limit,
+}
+
+
+# ---------- 引擎 ----------
+
+
+class RuleEngine:
+    """加载 checklist.yaml，对解包目录跑全部 deterministic 规则。"""
+
+    def __init__(self, rules_file: Path | None = None) -> None:
+        data = yaml.safe_load((rules_file or RULES_FILE).read_text(encoding="utf-8"))
+        self.rules: list[dict[str, Any]] = data["rules"]
+        self._by_id = {r["id"]: r for r in self.rules}
+
+    @property
+    def deterministic_rules(self) -> list[dict]:
+        return [r for r in self.rules if r["check_type"] == "deterministic"]
+
+    @property
+    def semantic_rules(self) -> list[dict]:
+        return [r for r in self.rules if r["check_type"] == "semantic"]
+
+    def run(self, root: Path) -> list[Finding]:
+        findings: list[Finding] = []
+        for rule in self.deterministic_rules:
+            fn = CHECKS.get(rule["check"])
+            if fn is None:
+                findings.append(Finding(
+                    rule_id=rule["id"], severity=rule["severity"], desc=rule["desc"],
+                    status="skipped", evidence=f"检查项 {rule['check']} 未实现",
+                ))
+                continue
+            try:
+                status, evidence = fn(root, rule)
+            except Exception as exc:  # noqa: BLE001 - 单条规则炸掉不应拖垮整轮检查
+                status, evidence = "skipped", f"检查异常：{type(exc).__name__}: {exc}"
+            findings.append(Finding(
+                rule_id=rule["id"], severity=rule["severity"], desc=rule["desc"],
+                status=status, evidence=evidence,
+            ))
+        return findings
+
+    def pending_semantic(self) -> list[dict]:
+        """需要 LLM 参与判定的规则（由 Agent 层调用工具完成）。"""
+        return self.semantic_rules
+
+
+def summarize(findings: list[Finding]) -> dict[str, int]:
+    """按状态/严重度计数，给报告和 CLI 用。"""
+    violated = [f for f in findings if f.violated]
+    return {
+        "total": len(findings),
+        "violated": len(violated),
+        "critical": sum(1 for f in violated if f.severity == "critical"),
+        "warning": sum(1 for f in violated if f.severity == "warning"),
+        "suggestion": sum(1 for f in violated if f.severity == "suggestion"),
+        "passed": sum(1 for f in findings if f.status == "passed"),
+        "skipped": sum(1 for f in findings if f.status == "skipped"),
+    }

@@ -1,10 +1,12 @@
 case: case-02
 zip: case-02_medium.zip
-description: 中度缺陷 —— README 缺运行方法 + requirements 空 + 语法错 + 运行时拼写错 + 报告缺 2 章节
-expected_defect_count: 6
+description: 中度缺陷 —— README 缺运行方法与概述 + requirements 空 + 语法错 + 运行时拼写错 + 报告缺章节 + 无 docs/
+expected_defect_count: 10
 defects:
 - rule: R02
   desc: README 只有"一行说明"，无"运行方法"章节
+- rule: R22
+  desc: README 无"项目概述/简介"章节
 - rule: R03
   desc: requirements.txt 为空文件
 - rule: R08
@@ -15,3 +17,10 @@ defects:
   desc: src/main.py 语法错误（def broken() 缺冒号）
 - rule: R13
   desc: src/utils.py 模块级调用 os.path.joing 拼写错误（py_compile 能过，运行必炸）
+- rule: R20
+  desc: 报告正文不足 100 字（正文只有 xxx 占位）
+- rule: R21
+  desc: 缺少 docs/ 过程文档目录
+- rule: R23
+  desc: 唯一可解析的 utils.py 无 main()/入口判断
+

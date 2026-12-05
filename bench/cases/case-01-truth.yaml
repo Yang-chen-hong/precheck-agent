@@ -1,11 +1,11 @@
 case: case-01
 zip: case-01_mild.zip
-description: 轻度缺陷 —— 缺 README + requirements 空 + 报告缺 3 个章节 + 文件名无学号
-expected_defect_count: 6
+description: 轻度缺陷 —— 缺 README + requirements 空 + 报告缺章节 + 文件名无学号 + 无 docs/ + 报告过短
+expected_defect_count: 9
 defects:
 - rule: R01
   desc: 根目录缺少 README.md
-  note: README 缺失导致 R02 跳过，同一根因不重复计数
+  note: README 缺失导致 R02/R22 跳过，同一根因不重复计数
 - rule: R03
   desc: requirements.txt 为空文件
 - rule: R06
@@ -16,3 +16,10 @@ defects:
   desc: 报告缺"实现过程"
 - rule: R10
   desc: 报告缺"结果分析/总结"
+- rule: R20
+  desc: 报告正文不足 100 字（只有"测试用"）
+- rule: R21
+  desc: 缺少 docs/ 过程文档目录
+- rule: R23
+  desc: src/main.py 只有一句 print，无 main()/入口判断
+

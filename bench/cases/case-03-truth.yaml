@@ -1,11 +1,11 @@
 case: case-03
 zip: case-03_severe.zip
-description: 重度缺陷 —— 缺 README + 缺 requirements + 目录非 src + 文件名混乱 + 语法错 + 报告缺全部章节
-expected_defect_count: 9
+description: 重度缺陷 —— 缺 README + 缺 requirements + 目录非 src + 文件名混乱 + 语法错 + 报告缺全部章节 + 无 docs/ + 报告过短
+expected_defect_count: 11
 defects:
 - rule: R01
   desc: 根目录缺少 README.md
-  note: README 缺失导致 R02 跳过，同一根因不重复计数
+  note: README 缺失导致 R02/R22 跳过，同一根因不重复计数
 - rule: R03
   desc: 缺少 requirements.txt
 - rule: R04
@@ -22,3 +22,9 @@ defects:
   desc: 报告缺"结果分析/总结"
 - rule: R11
   desc: code/app.py 语法错误（print('hi' 缺右括号）
+- rule: R20
+  desc: 报告正文不足 100 字（只有"这是报告"）
+- rule: R21
+  desc: 缺少 docs/ 过程文档目录
+  note: R23 跳过 —— 唯一 .py 有语法错误，由 R11 报告
+

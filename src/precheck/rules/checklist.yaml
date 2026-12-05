@@ -1,10 +1,11 @@
-# 规则清单 v0.3（2026-12-04）
-# 严重度唯一来源：truth.yaml 不再写 severity，一律从这里读。
+# 规则清单 v0.4（2026-12-05）—— 23 条
+# 严重度唯一来源：truth.yaml 不写 severity，一律从这里读。
 # check_type:
 #   deterministic —— 规则引擎判定，零误报，允许 critical
 #   semantic      —— LLM 判定，有置信度，最高 warning
-# 约定：target 缺失时，依赖它的规则标记 skipped（例如没有 README 时 R02 不判）
-# 计数：12 条（Day 1）；Day 6 扩到 23 条
+# 约定：前置条件缺失时规则标记 skipped（例如没有 README 时 R02/R22 不判），
+#       避免"同一根因重复计数"把报告刷满。
+# 计数：23 条 = deterministic 19 + semantic 4
 
 rules:
   # ===== 文件结构类（deterministic） =====
@@ -22,7 +23,16 @@ rules:
     check: keyword_in_file
     target: README.md
     keywords: [运行方法, 如何运行, 使用方法, 运行步骤, 运行, run, usage]
-    note: target 缺失时跳过，由 R01 负责报告，避免同一根因重复计数
+    note: target 缺失时跳过，由 R01 负责报告
+
+  - id: R22
+    severity: warning
+    check_type: deterministic
+    desc: README 含"项目概述/简介"或等效章节
+    check: keyword_in_file
+    target: README.md
+    keywords: [项目概述, 项目简介, 概述, 简介, 项目介绍, overview, introduction]
+    note: target 缺失时跳过，由 R01 负责报告
 
   - id: R03
     severity: warning
@@ -53,6 +63,34 @@ rules:
     target_pattern: ["*.docx", "*.pdf"]
     pattern: '\d{8,}'
 
+  - id: R21
+    severity: warning
+    check_type: deterministic
+    desc: 存在 docs/ 过程文档目录（开发日志、调试记录）
+    check: dir_exists
+    target: docs/
+
+  - id: R15
+    severity: warning
+    check_type: deterministic
+    desc: 提交包内没有未解压的嵌套 .zip
+    check: no_nested_zip
+    target_pattern: "**/*.zip"
+
+  - id: R14
+    severity: warning
+    check_type: deterministic
+    desc: 提交包内没有临时/缓存文件（__pycache__、.DS_Store、Thumbs.db）
+    check: junk_files
+    junk_names: [__pycache__, .DS_Store, Thumbs.db, .idea, .venv, node_modules, .pytest_cache]
+
+  - id: R16
+    severity: warning
+    check_type: deterministic
+    desc: 提交包体积合理（< 50 MB）
+    check: size_limit
+    max_bytes: 52428800
+
   # ===== 代码质量类（deterministic） =====
   - id: R11
     severity: critical
@@ -68,6 +106,52 @@ rules:
     check: ast_attr_whitelist
     target_pattern: "**/*.py"
     modules: [os.path]
+
+  - id: R12
+    severity: critical
+    check_type: deterministic
+    desc: 源码中无硬编码密钥 / token / 密码
+    check: secret_scan
+    target_pattern: "**/*.py"
+    note: 只报"疑似"，附证据行，由人确认；匹配 sk- 长串、password=字面量
+
+  - id: R18
+    severity: suggestion
+    check_type: deterministic
+    desc: 源码中无硬编码绝对路径（C:\ / /home/ / /Users/）
+    check: abs_path_scan
+    target_pattern: "**/*.py"
+
+  - id: R23
+    severity: suggestion
+    check_type: deterministic
+    desc: 存在明确程序入口（if __name__ == "__main__" 或 main 函数）
+    check: has_entrypoint
+    target_pattern: "**/*.py"
+    note: 语法错误的文件跳过，由 R11 负责报告
+
+  - id: R17
+    severity: warning
+    check_type: deterministic
+    desc: 文本源码文件可按 UTF-8 解码（无 GBK 乱码）
+    check: utf8_decodable
+    target_pattern: "**/*.py"
+
+  # ===== 报告文件类（deterministic） =====
+  - id: R19
+    severity: critical
+    check_type: deterministic
+    desc: 报告文件可正常打开（真 docx/pdf，不是改名后的 txt）
+    check: doc_openable
+    target_pattern: ["*.docx", "*.pdf"]
+
+  - id: R20
+    severity: warning
+    check_type: deterministic
+    desc: 报告正文不少于 100 字（避免交空壳报告）
+    check: docx_min_chars
+    target_pattern: ["*.docx"]
+    min_chars: 100
 
   # ===== 文档内容类（semantic，LLM 判定，最高 warning） =====
   # 规则层才允许 critical；semantic 层最高 warning，避免 LLM 幻觉刷屏

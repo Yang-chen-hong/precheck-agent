@@ -83,6 +83,11 @@ def make_healthy(case_dir):
         ]
     )
 
+    # docs/ 过程文档（老师硬性要求，缺了要扣分）
+    (case_dir / "docs").mkdir()
+    (case_dir / "docs" / "06-开发日志.md").write_text(
+        "# 开发日志\n\n## Day 1\n- 建仓、定规则、造基准包。\n", encoding="utf-8")
+
 
 def make_case_01(case_dir):
     """轻度缺陷：缺 README、报告缺 3 个章节、requirements 空、文件名无学号"""

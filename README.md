@@ -55,8 +55,10 @@ precheck web --port 8000
 ```powershell
 python bench/gen_cases.py --verify     # 重建基准包 + healthy 包自检
 python bench/validate_truth.py         # 真值 ↔ 规则清单 四项一致性校验
-python bench/check_deterministic.py    # 8 条确定性规则空跑，验证真值可达
-python -m pytest -q                    # 27 项测试（8 内核 + 19 工具）
+python bench/check_deterministic.py    # 确定性规则回归（复用引擎，对比真值）
+python -m pytest -q                    # 53 项离线测试
+precheck scan bench/cases/case-02_medium.zip --report reports/case-02.md
+                                       # 只跑规则层，秒出 markdown 报告
 ```
 
 ## 目录结构
@@ -68,7 +70,7 @@ src/precheck/
   tools/       ToolBox 协议 + LocalToolbox（8 工具，Day 3 加 MCPToolbox）
   trace/       trace 落盘与回放
   multi/       Super Agent 调度 + 4 子 Agent
-  rules/       12 条规则 checklist.yaml + 引擎
+  rules/       23 条规则 checklist.yaml + engine.py + report.py
   api.py       FastAPI + SSE
   cli.py       Typer CLI
 src/precheck/mcp/  MCP Server（stdio）+ approval 审批回滚
@@ -76,7 +78,7 @@ bench/         基准集 + 真值校验 + 确定性空跑 + 消融实验
 docs/          过程文档（00 规则 / 01 竞品 / 06 开发日志 …）
 demo/          录屏、截图
 scripts/       setup.ps1 一键环境
-tests/         27 项离线测试
+tests/         53 项离线测试
 ```
 
 ## 四条硬性要求映射
