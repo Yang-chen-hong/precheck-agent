@@ -6,20 +6,22 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
+import json
 import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 from . import __version__
-from . import __version__
 from .config import load_settings
 from .kernel.budget import Budget
 from .kernel.loop import AgentLoop
 from .llm.base import Step, ToolCall
 from .llm.client import MockProvider, build_provider
+from .report import write_report
+from .rules.engine import Finding, RuleEngine, SubmissionMeta, open_submission
 from .tools.base import LocalToolbox
 from .tools.mcp_box import MCPToolbox
 from .trace.recorder import TraceRecorder
@@ -29,30 +31,28 @@ console = Console()
 
 TASK_TEMPLATE = """请检查提交包 {zip_path} 是否符合课程设计的交付要求。
 
-注意：unpack_submission 的 zip_path 参数必须是上面这个完整路径，不要只写文件名。
+第 0 步（必做）：解包时 zip_path 必须用下面这个完整路径，不要只写文件名。
+{zip_path}
 
-可用工具：unpack_submission（先解包）、list_files（看目录结构）、read_text（读 README / 源码）、
-search_text（搜关键词）、check_python_syntax（语法检查）、read_docx_headings（docx 标题结构）、
-check_filename_rules（报告文件名学号）、check_requirements（依赖清单）。
-
-要求：
-1. 先解包（用上面的完整路径），看清目录结构里有什么、缺什么；
-2. 用 list_files 和 search_text 找到 README 和报告 .docx；
-3. 用 check_python_syntax 检查所有 .py；
-4. 用 read_docx_headings 看报告章节是否齐全；
-5. 用 check_filename_rules / check_requirements 跑两个快速检查；
-6. 最后分条给出结论：发现的问题 / 依据（引用观察原文）/ 严重度。
+工作流程：
+1. 先调用 unpack_submission 解包；
+2. 立刻调用 run_deterministic_rules —— 19 条确定性规则由它一次判完，
+   这些结论已经可信，**不要自己再数文件、再查语法**；
+3. 只针对它列出的语义规则（R07–R10）取证：用 read_docx_headings 看报告标题结构，
+   必要时用 read_text / search_text 辅助；
+4. 每条语义规则判定后，调用 record_semantic_verdict 登记（verdict=pass/fail，附依据与置信度）；
+5. 最终结论只写：语义层你判定的问题 + 确定性层的关键致命项，不要逐条复述规则表。
 """
 
 
 TASK_GOAL = """请检查提交包 {zip_path} 是否符合课程设计的交付要求。
 
-可用工具（你自己判断该用哪些、按什么顺序）：
-unpack_submission / list_files / read_text / search_text /
-check_python_syntax / read_docx_headings / check_filename_rules / check_requirements
+可用工具（自己判断用哪些、什么顺序）：
+unpack_submission / run_deterministic_rules / list_files / read_text / search_text /
+read_docx_headings / check_filename_rules / check_requirements /
+record_semantic_verdict
 
-唯一硬约束：其他工具都依赖解包结果，所以第一步必须先解包；
-zip_path 用下面这个完整路径，不要只写文件名。
+唯一硬约束：其他工具都依赖解包结果，第一步必须先解包；zip_path 用下面这个完整路径。
 {zip_path}
 
 判定标准（只依据工具返回的事实，不要猜）：
@@ -60,6 +60,8 @@ zip_path 用下面这个完整路径，不要只写文件名。
 - 报告要有目的/原理/实现/结果这类章节，报告文件名要能看出是谁的（学号）；
 - 代码不能有语法错误。
 
+提示：确定性检查用 run_deterministic_rules 一次完成，别手工数文件；
+它列出的语义规则要逐条用 record_semantic_verdict 登记才算判完。
 最后分条给结论：问题 / 依据（引用观察原文）/ 建议怎么修。
 """
 
@@ -71,6 +73,24 @@ def _mock_script(zip_path: Path) -> list[Step]:
         Step(thought="再看代码有没有语法错误。", tool_calls=[ToolCall("check_python_syntax", {})]),
         Step(thought="信息够了，给结论。", final="（离线 mock）已完成解包与语法检查，结论见上方观察。"),
     ]
+
+
+def _collect_findings(zip_path: Path) -> tuple[list[Finding], SubmissionMeta, int]:
+    """用和 `precheck scan` 完全相同的引擎，拿到确定性层结论与语义规则总数。"""
+    engine = RuleEngine()
+    with open_submission(zip_path) as (root, meta):
+        return engine.run(root), meta, len(engine.semantic_rules)
+
+
+def _collect_verdicts(toolbox: Any) -> list[dict]:
+    """取 Agent 登记过的语义判定；local 读内存，mcp 走工具调用。"""
+    if hasattr(toolbox, "get_semantic_verdicts"):
+        return toolbox.get_semantic_verdicts()
+    try:
+        data = json.loads(toolbox.call("get_semantic_verdicts", {}))
+    except (json.JSONDecodeError, KeyError):
+        return []
+    return data if isinstance(data, list) else []
 
 
 def _render_trace(trace_path: Path) -> None:
@@ -98,49 +118,6 @@ def _render_trace(trace_path: Path) -> None:
         table.add_row(str(i), phase, body, style=style)
 
     console.print(table)
-
-
-def _write_report(trace_path: Path, report_path: Path, task: str) -> None:
-    events = TraceRecorder.read(trace_path)
-    final = next((e for e in events if e.get("phase") == "final"), {})
-    lines = [
-        "# 预检报告（Day 2 骨架版）",
-        "",
-        f"- trace_id：`{trace_path.stem}`",
-        f"- 状态：**{final.get('status', '?')}**",
-        f"- 步数：{final.get('steps', '?')}　token：{final.get('tokens', '?')}",
-        "",
-        "## 任务",
-        "",
-        "```text",
-        task.strip(),
-        "```",
-        "",
-        "## 结论",
-        "",
-        str(final.get("answer", "（没有结论）")),
-        "",
-        "## 执行时间线",
-        "",
-        "| # | phase | 内容 |",
-        "|---|---|---|",
-    ]
-    for i, ev in enumerate(events, 1):
-        phase = ev.get("phase", "?")
-        if phase == "thought":
-            body = ev.get("thought", "")
-        elif phase == "action":
-            body = f"{ev.get('name')}({ev.get('args')}) → {ev.get('status')}"
-        elif phase == "observation":
-            body = str(ev.get("text", ""))
-        elif phase == "final":
-            body = f"{ev.get('status')}：{ev.get('answer', '')}"
-        else:
-            body = str(ev.get("task", ""))[:100]
-        lines.append(f"| {i} | {phase} | {body.replace('|', '/')[:300]} |")
-
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 @app.command()
@@ -183,6 +160,8 @@ def check(
 
         loop = AgentLoop(provider, toolbox, recorder=TraceRecorder(), budget=Budget(max_steps=max_steps))
         result = loop.run(task)
+        # 必须在 close 之前取：MCP 模式下判定结果存在 server 进程内存里
+        verdicts = _collect_verdicts(toolbox)
     finally:
         toolbox.close()
 
@@ -196,9 +175,19 @@ def check(
     )
     console.print(f"[dim]trace 已落盘：{result.trace_path}[/dim]")
 
-    if report:
-        _write_report(result.trace_path, report, task)
-        console.print(f"[dim]报告已写入：{report}[/dim]")
+    # ---- 双通道合流：确定性引擎结果 + Agent 判定的语义结论 → 一份报告 ----
+    findings, meta, sem_total = _collect_findings(zip_path)
+    merged = report or (Path("reports") / f"{result.trace_id}.md")
+    write_report(
+        findings, meta, merged,
+        zip_name=zip_path.name, semantic_notes=verdicts, semantic_total=sem_total,
+    )
+    det_violated = sum(1 for f in findings if f.violated)
+    sem_failed = sum(1 for v in verdicts if v.get("verdict") == "fail")
+    console.print(
+        f"[dim]合并报告：确定性违规 {det_violated} 条 + 语义违规 {sem_failed} 条"
+        f"（语义已判定 {len(verdicts)}/{sem_total}）→ {merged}[/dim]"
+    )
 
     if not result.ok:
         raise typer.Exit(code=1)

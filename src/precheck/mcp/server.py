@@ -97,6 +97,34 @@ def check_requirements() -> str:
     return _get().call("check_requirements", {})
 
 
+# --- 规则层工具：确定性 19 条一次跑完 ---
+@mcp.tool(description=(
+    "一次跑完全部 19 条确定性规则，返回结构化结论（已验证规则无需你再看）"
+    "以及需要你判定的语义规则清单。解包后应立即调用，不要自己数文件。"
+))
+def run_deterministic_rules() -> str:
+    return _get().call("run_deterministic_rules", {})
+
+
+@mcp.tool(description=(
+    "登记一条语义规则的判定结果（只能登记语义规则，不能登记确定性规则）。"
+    "每条语义规则判定完必须调用一次，报告从这里取结论。"
+))
+def record_semantic_verdict(rule_id: str, verdict: str, evidence: str,
+                            confidence: float = 0.8) -> str:
+    return _get().call("record_semantic_verdict", {
+        "rule_id": rule_id, "verdict": verdict,
+        "evidence": evidence, "confidence": confidence,
+    })
+
+
+@mcp.tool(description="取出本次会话已登记的全部语义判定（JSON 数组），供报告汇总使用。")
+def get_semantic_verdicts() -> str:
+    import json
+
+    return json.dumps(_get().get_semantic_verdicts(), ensure_ascii=False)
+
+
 # --- 额外工具：重置会话 ---
 @mcp.tool(description="清空沙箱目录，准备检查下一个提交包。")
 def reset_session() -> str:

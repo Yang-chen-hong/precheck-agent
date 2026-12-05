@@ -1,4 +1,4 @@
-# Precheck Agent · 课程设计提交包预检
+﻿# Precheck Agent · 课程设计提交包预检
 
 > 一句话：**把老师给的交付要求写成可执行规则**的 Agent。
 > 学生交之前自查，教师收上来批量预检；自动修复会先问你，修坏了能回滚。
@@ -56,7 +56,8 @@ precheck web --port 8000
 python bench/gen_cases.py --verify     # 重建基准包 + healthy 包自检
 python bench/validate_truth.py         # 真值 ↔ 规则清单 四项一致性校验
 python bench/check_deterministic.py    # 确定性规则回归（复用引擎，对比真值）
-python -m pytest -q                    # 53 项离线测试
+python -m pytest -q                    # 64 项离线测试
+python bench/ablation_e1.py --configs rules   # E1 消融：规则-only（免费），加 llm,hybrid 需 key
 precheck scan bench/cases/case-02_medium.zip --report reports/case-02.md
                                        # 只跑规则层，秒出 markdown 报告
 ```
@@ -78,7 +79,7 @@ bench/         基准集 + 真值校验 + 确定性空跑 + 消融实验
 docs/          过程文档（00 规则 / 01 竞品 / 06 开发日志 …）
 demo/          录屏、截图
 scripts/       setup.ps1 一键环境
-tests/         53 项离线测试
+tests/         64 项离线测试
 ```
 
 ## 四条硬性要求映射

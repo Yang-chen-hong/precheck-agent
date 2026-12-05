@@ -105,12 +105,39 @@ class LocalToolbox:
             description="检查 requirements.txt：是否存在、是否为空、有几条依赖。",
             parameters={"type": "object", "properties": {}},
         ),
+        ToolSpec(
+            name="run_deterministic_rules",
+            description=(
+                "一次跑完全部 19 条确定性规则，返回结构化结论（已验证规则无需你再看）"
+                "以及需要你判定的语义规则清单。解包后应立即调用，不要自己数文件。"
+            ),
+            parameters={"type": "object", "properties": {}},
+        ),
+        ToolSpec(
+            name="record_semantic_verdict",
+            description=(
+                "登记一条语义规则的判定结果（只能登记语义规则，不能登记确定性规则）。"
+                "每条语义规则判定完必须调用一次，报告从这里取结论。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "rule_id": {"type": "string", "description": "语义规则 id，如 R07"},
+                    "verdict": {"type": "string", "enum": ["pass", "fail"], "description": "pass=符合要求，fail=不符合"},
+                    "confidence": {"type": "number", "description": "置信度 0~1"},
+                    "evidence": {"type": "string", "description": "依据，引用文档里的实际标题或原文"},
+                },
+                "required": ["rule_id", "verdict", "evidence"],
+            },
+        ),
     ]
 
     def __init__(self) -> None:
         self._tmp = Path(tempfile.mkdtemp(prefix="precheck-"))
         self.root = self._tmp / "submission"
         self.root.mkdir()
+        # 语义规则判定结果（Agent 通过 record_semantic_verdict 写入）
+        self.semantic_verdicts: list[dict[str, Any]] = []
 
     # ---------- 内核接口 ----------
 
@@ -127,10 +154,16 @@ class LocalToolbox:
             "read_docx_headings": self._read_docx_headings,
             "check_filename_rules": self._check_filename_rules,
             "check_requirements": self._check_requirements,
+            "run_deterministic_rules": self._run_rules,
+            "record_semantic_verdict": self._record_verdict,
         }
         if name not in handlers:
             raise KeyError(f"未知工具 {name}")
         return handlers[name](**args)
+
+    def get_semantic_verdicts(self) -> list[dict[str, Any]]:
+        """给 CLI 收尾用：取出 Agent 登记的语义判定。"""
+        return list(self.semantic_verdicts)
 
     # ---------- 路径安全 ----------
 
@@ -300,6 +333,63 @@ class LocalToolbox:
         if not deps:
             return "[FAIL] requirements.txt 存在但是空的"
         return f"[OK] requirements.txt 存在，{len(deps)} 条依赖：\n" + "\n".join(f"  {d}" for d in deps[:20])
+
+    # ---------- 规则层工具 ----------
+
+    def _run_rules(self) -> str:
+        """把 19 条确定性规则的结果一次性交给模型，避免它自己数文件。"""
+        from ..rules.engine import RuleEngine, summarize
+
+        engine = RuleEngine()
+        findings = engine.run(self.root)
+        stats = summarize(findings)
+        violated = [f for f in findings if f.violated]
+
+        lines = [
+            f"确定性规则 {stats['total']} 条：通过 {stats['passed']}，"
+            f"未通过 {stats['violated']}（致命 {stats['critical']}／警告 {stats['warning']}／建议 {stats['suggestion']}），"
+            f"跳过 {stats['skipped']}",
+            "",
+            "【已判定·不要再重复检查】",
+        ]
+        if violated:
+            lines += [f"- {f.rule_id} {f.severity}：{f.desc}｜{f.evidence}" for f in violated]
+        else:
+            lines.append("- （全部通过）")
+
+        sem = engine.semantic_rules
+        lines += ["", f"【需要你判定】{len(sem)} 条语义规则（用 read_docx_headings / read_text 取证，然后逐条调 record_semantic_verdict）"]
+        for r in sem:
+            lines.append(f"- {r['id']}：{r['desc']}（标题关键词参考：{r.get('section', '')}）")
+        return "\n".join(lines)
+
+    def _record_verdict(self, rule_id: str, verdict: str, evidence: str,
+                        confidence: float = 0.8) -> str:
+        from ..rules.engine import RuleEngine
+
+        sem_ids = {r["id"]: r for r in RuleEngine().semantic_rules}
+        if rule_id not in sem_ids:
+            raise ValueError(
+                f"{rule_id} 不是语义规则（语义规则只有：{', '.join(sorted(sem_ids))}）。"
+                f"确定性规则由 run_deterministic_rules 自动判定，无需登记。"
+            )
+        if verdict not in {"pass", "fail"}:
+            raise ValueError(f"verdict 只能是 pass/fail，收到 {verdict!r}")
+        try:
+            confidence = max(0.0, min(1.0, float(confidence)))
+        except (TypeError, ValueError):
+            confidence = 0.8
+
+        # 同一规则重复登记时覆盖，保留最后一次判断
+        self.semantic_verdicts = [v for v in self.semantic_verdicts if v["rule"] != rule_id]
+        self.semantic_verdicts.append({
+            "rule": rule_id,
+            "desc": sem_ids[rule_id]["desc"],
+            "verdict": verdict,
+            "confidence": round(confidence, 2),
+            "evidence": evidence[:200],
+        })
+        return f"[OK] 已登记 {rule_id} = {verdict}（置信度 {confidence:.2f}）"
 
     # ---------- 清理 ----------
 

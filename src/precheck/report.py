@@ -34,28 +34,40 @@ def render_markdown(
         key=lambda f: (SEVERITY_ORDER.get(f.severity, 9), f.rule_id),
     )
 
+    notes = semantic_notes or []
+    sem_failed = [n for n in notes if n.get("verdict") == "fail"]
+
     lines: list[str] = [
         "# 提交包预检报告",
         "",
         f"- 提交包：`{zip_name}`" if zip_name else "- 提交包：（未命名）",
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"- 文件数：{meta.file_count}　体积：{meta.total_bytes / 1024:.0f} KB",
-        f"- 规则总计 {stats['total']} 条：通过 {stats['passed']}　未通过 {stats['violated']}　跳过 {stats['skipped']}",
+        f"- 确定性规则 {stats['total']} 条：通过 {stats['passed']}　未通过 {stats['violated']}　跳过 {stats['skipped']}",
     ]
     if semantic_total:
-        # 必须写出来：否则读报告的人会以为"没通过 0 条"等于"全都查过了"
-        lines.append(f"- 另有 {semantic_total} 条语义规则未判定（需 LLM，用 `precheck check` 跑）")
+        # 必须写出来：否则读报告的人会以为"未通过 0 条"等于"全都查过了"
+        if notes:
+            lines.append(
+                f"- 语义规则 {semantic_total} 条：已判定 {len(notes)} 条"
+                f"（不符合 {len(sem_failed)} 条），未判定 {max(0, semantic_total - len(notes))} 条"
+            )
+        else:
+            lines.append(f"- 另有 {semantic_total} 条语义规则未判定（需 LLM，用 `precheck check` 跑）")
     lines.append("")
 
     # 结论摘要
-    if stats["violated"] == 0:
+    if stats["violated"] == 0 and not sem_failed:
         lines += ["## 结论", "", "✅ **全部确定性规则通过**，可以提交。", ""]
     else:
-        gate = "不建议提交" if stats["critical"] > 0 else "建议修复后提交"
+        gate = "不建议提交" if stats["critical"] > 0 or sem_failed else "建议修复后提交"
+        detail = f"{stats['critical']} 条致命、{stats['warning']} 条警告、{stats['suggestion']} 条建议"
+        if sem_failed:
+            detail += f"，语义层 {len(sem_failed)} 条不符合"
         lines += [
             "## 结论",
             "",
-            f"❌ **{gate}**：{stats['critical']} 条致命、{stats['warning']} 条警告、{stats['suggestion']} 条建议。",
+            f"❌ **{gate}**：{detail}。",
             "",
         ]
 
@@ -72,12 +84,18 @@ def render_markdown(
         lines.append("")
 
     # 语义层（LLM）结果
-    if semantic_notes:
+    if notes:
         lines += ["## 语义层判定（LLM，仅供参考）", ""]
-        for note in semantic_notes:
+        for note in notes:
             conf = note.get("confidence")
             conf_text = f"（置信度 {conf:.0%}）" if isinstance(conf, (int, float)) else ""
-            lines.append(f"- **{note.get('rule', '?')}** {note.get('desc', '')}：{note.get('verdict', '')}{conf_text}")
+            verdict = {"pass": "符合", "fail": "不符合"}.get(note.get("verdict"), note.get("verdict", ""))
+            desc = note.get("desc") or ""
+            evidence = note.get("evidence") or ""
+            line = f"- **{note.get('rule', '?')}** {desc}：{verdict}{conf_text}"
+            if evidence:
+                line += f"　依据：{evidence}"
+            lines.append(line)
         lines.append("")
 
     # 全量明细

@@ -154,3 +154,52 @@ def test_zip_slip_guard(box, tmp_path):
         zf.writestr("../evil.txt", "boom")
     with pytest.raises(ValueError, match="zip-slip"):
         box.call("unpack_submission", {"zip_path": str(malicious)})
+
+# ---------- 规则层工具 / 双通道合流 ----------
+
+def test_run_deterministic_rules_returns_structured(box):
+    _unpack(box, "case-03_severe.zip")
+    out = box.call("run_deterministic_rules", {})
+    assert "确定性规则 19 条" in out
+    assert "R01" in out and "R11" in out
+    assert "需要你判定" in out and "R07" in out
+
+
+def test_run_rules_healthy_all_pass(box):
+    _unpack(box, "healthy_submission.zip")
+    out = box.call("run_deterministic_rules", {})
+    assert "未通过 0" in out
+    assert "（全部通过）" in out
+
+
+def test_record_verdict_rejects_deterministic_rule(box):
+    _unpack(box)
+    with pytest.raises(ValueError, match="不是语义规则"):
+        box.call("record_semantic_verdict", {"rule_id": "R01", "verdict": "fail", "evidence": "x"})
+
+
+def test_record_verdict_accepts_semantic_rule(box):
+    _unpack(box)
+    out = box.call("record_semantic_verdict",
+                   {"rule_id": "R07", "verdict": "fail", "confidence": 0.9, "evidence": "只有说明标题"})
+    assert "[OK]" in out
+    verdicts = box.get_semantic_verdicts()
+    assert len(verdicts) == 1
+    assert verdicts[0]["rule"] == "R07"
+    assert verdicts[0]["verdict"] == "fail"
+    assert verdicts[0]["desc"]  # 必须带规则描述，报告才不至于只有一个编号
+
+
+def test_record_verdict_overwrites(box):
+    _unpack(box)
+    box.call("record_semantic_verdict", {"rule_id": "R08", "verdict": "fail", "evidence": "a"})
+    box.call("record_semantic_verdict", {"rule_id": "R08", "verdict": "pass", "evidence": "b"})
+    verdicts = box.get_semantic_verdicts()
+    assert len(verdicts) == 1
+    assert verdicts[0]["verdict"] == "pass"
+
+
+def test_record_verdict_rejects_bad_verdict(box):
+    _unpack(box)
+    with pytest.raises(ValueError, match="pass/fail"):
+        box.call("record_semantic_verdict", {"rule_id": "R07", "verdict": "maybe", "evidence": "x"})
