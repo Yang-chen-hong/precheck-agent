@@ -2,14 +2,17 @@
 
 跑法：.venv\\Scripts\\python.exe -m pytest tests/test_rules.py -v
 """
+import tomllib
 from pathlib import Path
 
 import pytest
 
+from precheck import __version__
 from precheck.report import render_markdown
-from precheck.rules.engine import Finding, RuleEngine, SubmissionMeta, load_submission, summarize
+from precheck.rules.engine import Finding, RuleEngine, open_submission, summarize
 
-CASES = Path(__file__).parent.parent / "bench" / "cases"
+ROOT = Path(__file__).parent.parent
+CASES = ROOT / "bench" / "cases"
 
 
 @pytest.fixture(scope="module")
@@ -17,11 +20,13 @@ def engine():
     return RuleEngine()
 
 
-def _violated(engine, zip_name):
-    root, meta = load_submission(CASES / zip_name)
-    findings = engine.run(root)
+def _violated(engine: RuleEngine, zip_name: str):
+    with open_submission(CASES / zip_name) as (root, meta):
+        findings = engine.run(root)
     return {f.rule_id for f in findings if f.violated}, findings, meta
 
+
+# ---------- 规则清单本身 ----------
 
 def test_rule_count_is_23(engine):
     assert len(engine.rules) == 23
@@ -34,6 +39,14 @@ def test_all_rule_ids_unique(engine):
     assert len(ids) == len(set(ids))
 
 
+def test_version_matches_pyproject():
+    """版本号只有一处真源（src/precheck/__init__.py），pyproject 必须跟它一致。"""
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert data["project"]["version"] == __version__
+
+
+# ---------- 基准集 ----------
+
 def test_healthy_has_zero_violations(engine):
     bad, _, _ = _violated(engine, "healthy_submission.zip")
     assert bad == set(), f"健康包不应有任何违规，实际：{sorted(bad)}"
@@ -44,42 +57,74 @@ def test_case01_core_defects(engine):
     assert {"R01", "R03", "R06", "R20", "R21"} <= bad
 
 
-def test_readme_missing_skips_dependent_rules(engine):
-    """没有 README 时 R02/R22 必须 skipped，不能重复计数。"""
-    root, _ = load_submission(CASES / "case-01_mild.zip")
-    findings = {f.rule_id: f for f in engine.run(root)}
-    assert findings["R02"].status == "skipped"
-    assert findings["R22"].status == "skipped"
-
-
-def test_syntax_error_skips_entrypoint(engine):
-    """语法错误由 R11 报告，R23 应跳过而不是再报一次。"""
-    root, _ = load_submission(CASES / "case-03_severe.zip")
-    findings = {f.rule_id: f for f in engine.run(root)}
-    assert findings["R11"].status == "violated"
-    assert findings["R23"].status == "skipped"
-
-
 def test_nested_dir_no_false_positive(engine):
     """case-04 套了一层「学号_姓名_作业」目录，不应产生任何违规。"""
     bad, _, _ = _violated(engine, "case-04_nested.zip")
     assert bad == set()
 
 
-def test_secret_scan(tmp_path):
-    pkg = tmp_path / "pkg"
-    pkg.mkdir()
-    (pkg / "src").mkdir()
-    (pkg / "src" / "app.py").write_text('API_KEY = "sk-abcdefghijklmnopqrst"\n', encoding="utf-8")
-    findings = {f.rule_id: f for f in RuleEngine().run(pkg)}
-    assert findings["R12"].status == "violated"
-    # 安全属性：证据里必须打码，绝不能把密钥原文回显到报告
-    assert "***" in findings["R12"].evidence
-    assert "abcdefghijklmnopqrst" not in findings["R12"].evidence
+def test_readme_missing_skips_dependent_rules(engine):
+    """没有 README 时 R02/R22 必须 skipped，不能重复计数。"""
+    with open_submission(CASES / "case-01_mild.zip") as (root, _):
+        findings = {f.rule_id: f for f in engine.run(root)}
+    assert findings["R02"].status == "skipped"
+    assert findings["R22"].status == "skipped"
 
+
+def test_syntax_error_skips_entrypoint(engine):
+    """语法错误由 R11 报告，R23 应跳过而不是再报一次。"""
+    with open_submission(CASES / "case-03_severe.zip") as (root, _):
+        findings = {f.rule_id: f for f in engine.run(root)}
+    assert findings["R11"].status == "violated"
+    assert findings["R23"].status == "skipped"
+
+
+# ---------- 回归：以前踩过的坑 ----------
+
+def test_r06_只看包内相对路径(tmp_path):
+    """绝对路径里如果碰巧有 8 位以上数字，旧实现会误判"文件名含学号"。"""
+    pkg = tmp_path / "12345678" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "报告.docx").write_text("x", encoding="utf-8")
+
+    findings = {f.rule_id: f for f in RuleEngine().run(pkg)}
+    assert findings["R06"].status == "violated", "路径里的临时目录数字不该被当成学号"
+
+
+def test_r23_注释里的_main_不算入口(tmp_path):
+    """旧实现用 "__main__" in text 做子串匹配，注释写一句也会判通过。"""
+    pkg = tmp_path / "pkg"
+    (pkg / "src").mkdir(parents=True)
+    (pkg / "src" / "a.py").write_text('# TODO: 记得加 if __name__ == "__main__"\nprint(1)\n', encoding="utf-8")
+
+    findings = {f.rule_id: f for f in RuleEngine().run(pkg)}
+    assert findings["R23"].status == "violated"
+
+
+def test_secret_scan打码到看不出原文(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "src").mkdir(parents=True)
+    (pkg / "src" / "app.py").write_text('API_KEY = "sk-abcdefghijklmnopqrst"\n', encoding="utf-8")
+
+    findings = {f.rule_id: f for f in RuleEngine().run(pkg)}
+    evidence = findings["R12"].evidence
+    assert findings["R12"].status == "violated"
+    assert "***" in evidence
+    assert "abcdef" not in evidence, f"密钥前缀泄漏到报告里：{evidence}"
+
+
+def test_open_submission_用完就清理():
+    """旧实现把 mkdtemp 目录交出去，谁都不清理，%TEMP% 里会积压学生提交包。"""
+    with open_submission(CASES / "healthy_submission.zip") as (root, meta):
+        temp_root = root.parent
+        assert root.exists() and meta.file_count > 0
+    assert not temp_root.exists(), "临时解包目录没有被清理"
+
+
+# ---------- 报告 ----------
 
 def test_report_renders_sections(engine):
-    bad, findings, meta = _violated(engine, "case-02_medium.zip")
+    _, findings, meta = _violated(engine, "case-02_medium.zip")
     md = render_markdown(findings, meta, zip_name="case-02_medium.zip")
     assert "# 提交包预检报告" in md
     assert "## 结论" in md
@@ -92,6 +137,13 @@ def test_report_clean_submission_says_ok(engine):
     _, findings, meta = _violated(engine, "healthy_submission.zip")
     md = render_markdown(findings, meta, zip_name="healthy_submission.zip")
     assert "全部确定性规则通过" in md
+
+
+def test_report_写明语义规则未判定(engine):
+    """不写这句，读报告的人会以为"0 条未通过"= 全都查过了。"""
+    _, findings, meta = _violated(engine, "healthy_submission.zip")
+    md = render_markdown(findings, meta, semantic_total=len(engine.semantic_rules))
+    assert "4 条语义规则未判定" in md
 
 
 def test_summarize_counts():

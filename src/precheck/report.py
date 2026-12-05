@@ -6,7 +6,7 @@
 - LLM 只负责"判语义"，不负责"排版"，避免同一份数据两次生成长得不一样。
 
 用法：
-    render_markdown(findings, meta, zip_name="xxx.zip", semantic_notes=[...])
+    render_markdown(findings, meta, zip_name="xxx.zip", semantic_total=4)
 """
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ def render_markdown(
     *,
     zip_name: str = "",
     semantic_notes: list[dict] | None = None,
+    semantic_total: int = 0,
 ) -> str:
     stats = summarize(findings)
     violated = sorted(
@@ -40,8 +41,11 @@ def render_markdown(
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"- 文件数：{meta.file_count}　体积：{meta.total_bytes / 1024:.0f} KB",
         f"- 规则总计 {stats['total']} 条：通过 {stats['passed']}　未通过 {stats['violated']}　跳过 {stats['skipped']}",
-        "",
     ]
+    if semantic_total:
+        # 必须写出来：否则读报告的人会以为"没通过 0 条"等于"全都查过了"
+        lines.append(f"- 另有 {semantic_total} 条语义规则未判定（需 LLM，用 `precheck check` 跑）")
+    lines.append("")
 
     # 结论摘要
     if stats["violated"] == 0:
@@ -94,10 +98,17 @@ def write_report(
     *,
     zip_name: str = "",
     semantic_notes: list[dict] | None = None,
+    semantic_total: int = 0,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        render_markdown(findings, meta, zip_name=zip_name, semantic_notes=semantic_notes),
+        render_markdown(
+            findings,
+            meta,
+            zip_name=zip_name,
+            semantic_notes=semantic_notes,
+            semantic_total=semantic_total,
+        ),
         encoding="utf-8",
     )
     return path

@@ -23,7 +23,7 @@ CASES = ROOT / "bench" / "cases"
 sys.path.insert(0, str(ROOT / "src"))
 
 from precheck.rules import RULES_FILE  # noqa: E402
-from precheck.rules.engine import RuleEngine, load_submission  # noqa: E402
+from precheck.rules.engine import RuleEngine, open_submission  # noqa: E402
 
 
 def main() -> int:
@@ -44,8 +44,8 @@ def main() -> int:
         expected_det = {d["rule"] for d in truth.get("defects", []) if d["rule"] in det_ids}
         expected_sem = {d["rule"] for d in truth.get("defects", []) if d["rule"] in sem_ids}
 
-        root, _meta = load_submission(zip_path)
-        findings = engine.run(root)
+        with open_submission(zip_path) as (root, _meta):
+            findings = engine.run(root)
         found = {f.rule_id for f in findings if f.violated}
 
         missing = expected_det - found

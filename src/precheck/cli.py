@@ -13,6 +13,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from . import __version__
+from . import __version__
 from .config import load_settings
 from .kernel.budget import Budget
 from .kernel.loop import AgentLoop
@@ -210,15 +212,15 @@ def scan(
 ) -> None:
     """只跑确定性规则层（不调用 LLM，秒出结果）。"""
     from .report import write_report
-    from .rules.engine import RuleEngine, load_submission, summarize
+    from .rules.engine import RuleEngine, open_submission, summarize
 
     if not zip_path.exists():
         console.print(f"[red]找不到文件：{zip_path}[/red]")
         raise typer.Exit(code=2)
 
     engine = RuleEngine()
-    root, meta = load_submission(zip_path)
-    findings = engine.run(root)
+    with open_submission(zip_path) as (root, meta):
+        findings = engine.run(root)
     stats = summarize(findings)
 
     table = Table(title=f"确定性规则 · {zip_path.name}", show_lines=False)
@@ -249,7 +251,8 @@ def scan(
         console.print(f"[dim]另有 {len(engine.semantic_rules)} 条语义规则需 LLM 判定（用 precheck check 跑）[/dim]")
 
     if report:
-        write_report(findings, meta, report, zip_name=zip_path.name)
+        write_report(findings, meta, report, zip_name=zip_path.name,
+                     semantic_total=len(engine.semantic_rules))
         console.print(f"[dim]报告已写入：{report}[/dim]")
 
     if stats["critical"] > 0:
@@ -268,7 +271,7 @@ def trace(path: Path = typer.Argument(..., help="trace jsonl 路径")) -> None:
 @app.command()
 def version() -> None:
     """打印版本。"""
-    console.print("precheck-agent 0.4.0（Day 4：规则引擎 23 条 + 报告生成）")
+    console.print(f"precheck-agent {__version__}（Day 4：规则引擎 23 条 + 报告生成）")
 
 
 if __name__ == "__main__":

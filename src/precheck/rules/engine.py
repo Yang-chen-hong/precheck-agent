@@ -19,7 +19,10 @@ from __future__ import annotations
 
 import ast
 import re
+import shutil
+import tempfile
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -76,16 +79,8 @@ JUNK_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", ".idea", ".venv", "node_m
 # ---------- 解包 ----------
 
 
-def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
-    """解包到临时目录（zip-slip 防护），返回根目录与元信息。
-
-    调用方负责在自己的临时目录生命周期内使用返回的 root。
-    这里用 tempfile.mkdtemp 而不是 TemporaryDirectory，是因为返回值要跨函数使用。
-    """
-    import tempfile
-    import shutil
-
-    tmp = Path(tempfile.mkdtemp(prefix="precheck-scan-"))
+def _extract(zip_path: Path, tmp: Path) -> tuple[Path, SubmissionMeta]:
+    """把 zip 解到 tmp/submission（zip-slip 防护），返回根目录与元信息。"""
     root = tmp / "submission"
     root.mkdir()
 
@@ -104,7 +99,28 @@ def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
             total += member.file_size
             count += 1
 
-    return _norm_root(root), SubmissionMeta(file_count=count, total_bytes=total, root_name=root.name)
+    # root_name 用提交包自己的名字，而不是临时目录名 "submission"
+    meta = SubmissionMeta(file_count=count, total_bytes=total, root_name=zip_path.stem)
+    return _norm_root(root), meta
+
+
+@contextmanager
+def open_submission(zip_path: Path):
+    """推荐用法：with 块结束就清掉临时解包目录。
+
+    旧版 load_submission 把 mkdtemp 目录直接交出去，调用方又拿不到路径，
+    结果每跑一次 scan/bench 就在 %TEMP% 里留一份学生提交包 —— 既不卫生也不安全。
+    """
+    tmp = Path(tempfile.mkdtemp(prefix="precheck-scan-"))
+    try:
+        yield _extract(zip_path, tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
+    """兼容旧接口：解包但**不清理**临时目录。新代码请用 open_submission。"""
+    return _extract(zip_path, Path(tempfile.mkdtemp(prefix="precheck-scan-")))
 
 
 def _norm_root(root: Path) -> Path:
@@ -195,7 +211,7 @@ def c_filename_regex(root: Path, rule: dict) -> Result:
     reports = _reports(root, rule.get("target_pattern") or ["*.docx", "*.pdf"])
     if not reports:
         return "skipped", "没有报告类文件"
-    bad = [p for p in reports if not RE_STUDENT_ID.search(p.as_posix())]
+    bad = [p for p in reports if not RE_STUDENT_ID.search(p.relative_to(root).as_posix())]
     if bad:
         return "violated", "文件名/目录不含学号：" + ", ".join(p.name for p in bad[:3])
     return "passed", f"{len(reports)} 份报告均含学号"
@@ -243,14 +259,20 @@ def c_ast_attr_whitelist(root: Path, rule: dict) -> Result:
     return "passed", "标准库调用链无拼写错误"
 
 
+def _mask_secret(raw: str) -> str:
+    """脱敏：证据会进报告、进 trace、进录屏，密钥原文绝不能带出去。"""
+    if raw.lower().startswith("sk-"):
+        return "sk-***"
+    return (raw[:4] + "***") if len(raw) > 4 else "***"
+
+
 def c_secret_scan(root: Path, rule: dict) -> Result:
     hits = []
     for p in _py_files(root):
         for i, line in enumerate(_read(p).splitlines(), 1):
             m = RE_SECRET.search(line)
             if m:
-                masked = m.group(0)[:12] + "***"
-                hits.append(f"{p.name}:{i}: {masked}")
+                hits.append(f"{p.name}:{i}: {_mask_secret(m.group(0))}")
     if hits:
         return "violated", "疑似密钥：" + "；".join(hits[:3])
     return "passed", "未发现硬编码密钥"
@@ -267,23 +289,38 @@ def c_abs_path_scan(root: Path, rule: dict) -> Result:
     return "passed", "无硬编码绝对路径"
 
 
+def _has_entrypoint(tree: ast.AST) -> bool:
+    """AST 判入口：if __name__ == "__main__" 或定义了 main 函数。
+
+    旧版用 `"__main__" in text` 子串匹配 —— 注释里写一句"记得加 __main__"
+    也会被判通过，这是误报；改 AST 后只认真正的语法结构。
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            left = node.test.left
+            if isinstance(left, ast.Name) and left.id == "__name__":
+                return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "main":
+            return True
+    return False
+
+
 def c_has_entrypoint(root: Path, rule: dict) -> Result:
     files = _py_files(root)
     if not files:
         return "skipped", "没有 .py 文件，由 R05 报告"
     parsed = 0
     for p in files:
-        text = _read(p)
         try:
-            ast.parse(text, filename=p.name)
+            tree = ast.parse(_read(p), filename=p.name)
         except SyntaxError:
             continue  # 语法错误由 R11 报告
         parsed += 1
-        if "__main__" in text or RE_MAIN_FUNC.search(text):
-            return "passed", f"{p.name} 有明确入口"
+        if _has_entrypoint(tree):
+            return "passed", f"{p.name} 有明确入口（AST 判定）"
     if parsed == 0:
         return "skipped", "所有 .py 都有语法错误，由 R11 报告"
-    return "violated", f"{parsed} 个可解析文件均无 if __name__ == '__main__' 或 main()"
+    return "violated", f"{parsed} 个可解析文件均无 if __name__ == '__main__' 或 main() 函数"
 
 
 def c_utf8_decodable(root: Path, rule: dict) -> Result:
