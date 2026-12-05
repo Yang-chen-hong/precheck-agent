@@ -1,11 +1,16 @@
-"""E1 消融：规则-only / LLM-only / 混合，三种配置跑同一份基准集。
+"""E1 消融：规则-only / LLM-only / 混合，三种配置跑**同一批** case。
 
 为什么要有它（答辩必问）：
   "规则+LLM 双通道"如果只是口号，就没有数据。这里用同一份真值把三种配置放在一起比：
     - rules  ：只用 19 条确定性规则（4 条语义规则视为未判定 → 漏检）
     - llm    ：不用规则，把文件清单 + README + 报告正文 + 源码交给模型，让它对 23 条逐条判
     - hybrid ：真实产品链路（Agent 先跑规则，再只对语义规则取证并登记）
-  指标：召回（truth 里的缺陷报出了多少）、精确率（报出的有多少是真缺陷）、token、步数。
+  指标：召回、精确率、token、步数。
+
+重要（v2 修正）：
+  三种配置必须跑**同样的 case 集合**才可比。旧版允许 rules 跑 5 个 case、
+  llm/hybrid 只跑 case-03，然后把三行放进同一张表 —— 那是无效对比。
+  现在脚本会记录每个配置实际跑过的 case，集合不一致时在表里直接标红提示。
 
 用法：
     python bench/ablation_e1.py --configs rules                 # 免费，只跑规则
@@ -34,6 +39,8 @@ from precheck.tools.base import LocalToolbox  # noqa: E402
 from precheck.trace.recorder import TraceRecorder  # noqa: E402
 
 CASES = ROOT / "bench" / "cases"
+DETAIL_JSON = ROOT / "bench" / "ablation_e1_detail.json"
+RESULTS_MD = ROOT / "bench" / "ablation_e1_results.md"
 
 
 # ---------- 公共 ----------
@@ -46,16 +53,21 @@ def truth_ids(case: str) -> set[str]:
     return {d["rule"] for d in load_truth(case).get("defects", [])}
 
 
-def score(pred: set[str], truth: set[str]) -> tuple[float, float]:
+def score(pred: set[str], truth: set[str]) -> tuple[float | None, float | None]:
+    """召回/精确率。分母为 0 时返回 None（表示"该 case 没有可判定的项"，不是 100%）。"""
     tp = len(pred & truth)
-    recall = tp / len(truth) if truth else 1.0
-    precision = tp / len(pred) if pred else 1.0
+    recall = tp / len(truth) if truth else None
+    precision = tp / len(pred) if pred else None
     return recall, precision
 
 
 def iter_cases(only: str | None) -> list[str]:
     names = sorted(p.stem.replace("-truth", "") for p in CASES.glob("*-truth.yaml"))
     return [n for n in names if not only or n == only]
+
+
+def fmt(value: float | None) -> str:
+    return "—" if value is None else f"{value:.0%}"
 
 
 # ---------- 配置 1：rules only ----------
@@ -81,6 +93,7 @@ def _material(root: Path, limit: int = 3500) -> str:
         if p.suffix.lower() == ".docx":
             try:
                 from docx import Document
+
                 doc = Document(str(p))
                 text = "\n".join(x.text for x in doc.paragraphs if x.text.strip())
             except Exception:  # noqa: BLE001
@@ -161,6 +174,8 @@ def run_hybrid(case: str) -> tuple[set[str], int, int]:
 RUNNERS = {"rules": run_rules, "llm": run_llm, "hybrid": run_hybrid}
 
 
+# ---------- 主流程 ----------
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="rules", help="逗号分隔：rules,llm,hybrid")
@@ -170,13 +185,16 @@ def main() -> int:
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
     cases = iter_cases(args.only)
 
-    rows = []
+    detail: list[dict] = []
+    summary: list[dict] = []
+    case_sets: dict[str, set[str]] = {}
+
     for cfg in configs:
         if cfg not in RUNNERS:
             print(f"[SKIP] 未知配置 {cfg}")
             continue
         print(f"\n=== 配置：{cfg} ===")
-        tot_tp = tot_pred = tot_truth = tot_tokens = tot_steps = 0
+        case_sets[cfg] = set()
         for case in cases:
             try:
                 pred, tokens, steps = RUNNERS[cfg](case)
@@ -185,37 +203,89 @@ def main() -> int:
                 continue
             truth = truth_ids(case)
             recall, precision = score(pred, truth)
-            tot_tp += len(pred & truth)
-            tot_pred += len(pred)
-            tot_truth += len(truth)
-            tot_tokens += tokens
-            tot_steps += steps
-            print(f"  {case:10s} 召回 {recall:.0%}  精确 {precision:.0%}  "
-                  f"报出 {len(pred)}  真值 {len(truth)}  token {tokens}")
-        if tot_truth:
-            rows.append({
+            case_sets[cfg].add(case)
+            detail.append({
+                "config": cfg, "case": case,
+                "tp": len(pred & truth), "n_pred": len(pred), "n_truth": len(truth),
+                "recall": recall, "precision": precision,
+                "missing": sorted(truth - pred), "extra": sorted(pred - truth),
+                "tokens": tokens, "steps": steps,
+            })
+            print(f"  {case:10s} 召回 {fmt(recall):>4}  精确 {fmt(precision):>4}  "
+                  f"报出 {len(pred):>2}  真值 {len(truth):>2}  token {tokens:>6}")
+
+        rows = [d for d in detail if d["config"] == cfg]
+        if rows:
+            tot_tp = sum(d["tp"] for d in rows)
+            tot_pred = sum(d["n_pred"] for d in rows)
+            tot_truth = sum(d["n_truth"] for d in rows)
+            summary.append({
                 "config": cfg,
-                "cases": len(cases),
-                "recall": tot_tp / tot_truth,
-                "precision": tot_tp / tot_pred if tot_pred else 1.0,
-                "tokens": tot_tokens,
-                "steps": tot_steps,
+                "cases": len({d["case"] for d in rows}),
+                "recall": tot_tp / tot_truth if tot_truth else None,
+                "precision": tot_tp / tot_pred if tot_pred else None,
+                "tokens": sum(d["tokens"] for d in rows),
+                "steps": sum(d["steps"] for d in rows),
+                "tp": tot_tp, "n_pred": tot_pred, "n_truth": tot_truth,
             })
 
-    if rows:
-        print("\n| 配置 | 召回(微平均) | 精确率 | 总 token | 总步数 |")
-        print("|---|---|---|---|---|")
-        for r in rows:
-            print(f"| {r['config']} | {r['recall']:.1%} | {r['precision']:.1%} "
-                  f"| {r['tokens']} | {r['steps']} |")
+    if not summary:
+        print("没有可汇总的结果")
+        return 1
 
-        out = ROOT / "bench" / "ablation_e1_results.md"
-        lines = ["# E1 消融结果（规则 vs LLM vs 混合）", "",
-                 "| 配置 | 召回(微平均) | 精确率 | 总 token | 总步数 |", "|---|---|---|---|---|"]
-        lines += [f"| {r['config']} | {r['recall']:.1%} | {r['precision']:.1%} "
-                  f"| {r['tokens']} | {r['steps']} |" for r in rows]
-        out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        print(f"\n结果已写入：{out}")
+    # 可比性检查：三个配置必须跑同一批 case
+    sets = [case_sets.get(s["config"], set()) for s in summary]
+    multi_config = len(sets) > 1
+    comparable = (not multi_config) or all(s == sets[0] for s in sets)
+
+    print("\n## 逐 case 明细\n")
+    print("| 配置 | case | 召回 | 精确率 | 报出 | 真值 | 漏检 | 误报 | token |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for d in detail:
+        print(f"| {d['config']} | {d['case']} | {fmt(d['recall'])} | {fmt(d['precision'])} "
+              f"| {d['n_pred']} | {d['n_truth']} | {','.join(d['missing']) or '—'} "
+              f"| {','.join(d['extra']) or '—'} | {d['tokens']} |")
+
+    print("\n## 汇总（微平均）\n")
+    print("| 配置 | 用例数 | 召回 | 精确率 | 总 token | 总步数 |")
+    print("|---|---|---|---|---|---|")
+    for s in summary:
+        print(f"| {s['config']} | {s['cases']} | {fmt(s['recall'])} | {fmt(s['precision'])} "
+              f"| {s['tokens']} | {s['steps']} |")
+
+    if not comparable:
+        print("\n[WARN] 三种配置跑的 case 集合不一致，这张表**不可直接横向比较**。")
+        print(f"       case 集合：{ {c: sorted(v) for c, v in case_sets.items()} }")
+
+    DETAIL_JSON.write_text(json.dumps(detail, ensure_ascii=False, indent=2), "utf-8")
+    print(f"\n逐 case 明细已写入：{DETAIL_JSON}")
+
+    lines = [
+        "# E1 消融结果（规则 vs LLM vs 混合）",
+        "",
+        f"> 生成：`python bench/ablation_e1.py --configs {','.join(s['config'] for s in summary)}`"
+        + (f" --only {args.only}" if args.only else ""),
+        f"> case 集合：{', '.join(sorted(sets[0])) if sets else '—'}；"
+        + ("仅单一配置" if not multi_config
+           else ("三配置一致，可横向比较" if comparable else "**三配置不一致，不可横向比较**")),
+        "> 单次运行（无重复实验），LLM 配置 temperature=0.0 / 混合配置 0.2。",
+        "",
+        "## 汇总（微平均）",
+        "",
+        "| 配置 | 用例数 | 召回 | 精确率 | 总 token | 总步数 |",
+        "|---|---|---|---|---|---|",
+    ]
+    lines += [f"| {s['config']} | {s['cases']} | {fmt(s['recall'])} | {fmt(s['precision'])} "
+              f"| {s['tokens']} | {s['steps']} |" for s in summary]
+    lines += ["", "## 逐 case 明细", "",
+              "| 配置 | case | 召回 | 精确率 | 报出 | 真值 | 漏检 | 误报 | token |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {d['config']} | {d['case']} | {fmt(d['recall'])} | {fmt(d['precision'])} "
+              f"| {d['n_pred']} | {d['n_truth']} | {','.join(d['missing']) or '—'} "
+              f"| {','.join(d['extra']) or '—'} | {d['tokens']} |" for d in detail]
+    lines += ["", "> 召回/精确率为 — 表示该 case 无可判定项（如健康包、套目录包），不是 100%。"]
+    RESULTS_MD.write_text("\n".join(lines) + "\n", "utf-8")
+    print(f"结果已写入：{RESULTS_MD}")
     return 0
 
 
