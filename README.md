@@ -43,8 +43,8 @@ precheck check ./bench/cases/case-04_nested.zip --mock --report reports\demo.md
 # 回放 trace（答辩演示用）
 precheck trace traces\<trace_id>.jsonl
 
-# 起 Web 可视化（Day 8 起可用）
-precheck web --port 8000
+# 起 Web + HTTP API（浏览器打开 http://127.0.0.1:8000）
+precheck serve --port 8000
 ```
 
 > ⚠️ 本机 `python` 不在 PATH（`where python` 为空），所以不要直接照抄 `python -m venv`；
@@ -88,7 +88,7 @@ tests/         64 项离线测试
 |---|---|
 | ① T-A-O 工作循环 | `kernel/loop.py` 显式状态机，三终止条件 |
 | ② MCP + 工具调用 | `src/precheck/mcp/server.py` 8 工具，动态发现 |
-| ③ 多入口 | CLI / HTTP API / Web 共用同一个 Runtime |
+| ③ 多入口 | `cli.py` / `api.py` / Web 页面共用 `pipeline.scan_zip`，测试断言三者结论一致 |
 | ④ Super Agent 加分 | 4 子 Agent + 黑板 + 降级 + 自适应路由 |
 
 ## 技术选型

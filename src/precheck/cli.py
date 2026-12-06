@@ -281,6 +281,18 @@ def trace(path: Path = typer.Argument(..., help="trace jsonl 路径")) -> None:
 
 
 @app.command()
+def serve(
+    host: str = typer.Option("127.0.0.1", "--host", help="监听地址"),
+    port: int = typer.Option(8000, "--port", help="监听端口"),
+) -> None:
+    """启动 Web + HTTP API（与 CLI 共用同一条扫描流水线）。"""
+    import uvicorn
+
+    console.print(f"[bold]Precheck Agent[/bold] → http://{host}:{port}  （Ctrl+C 停止）")
+    uvicorn.run("precheck.api:app", host=host, port=port, log_level="info")
+
+
+@app.command()
 def version() -> None:
     """打印版本。"""
     console.print(f"precheck-agent {__version__}（Day 4：规则引擎 23 条 + 报告生成）")

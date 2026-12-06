@@ -1,0 +1,92 @@
+"""HTTP API 测试。
+
+重点不是"接口能返回 200"，而是**三个入口结论必须一致**：
+API 返回的违规集合 == pipeline.scan_zip 的违规集合。
+"""
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from precheck.api import app
+from precheck.pipeline import scan_zip
+
+client = TestClient(app)
+CASES = Path(__file__).parent.parent / "bench" / "cases"
+
+
+def _post(zip_bytes: bytes, route: str = "fast", deep: str = "false"):
+    return client.post(
+        "/api/check",
+        files={"file": ("submission.zip", zip_bytes, "application/zip")},
+        data={"route": route, "deep": deep},
+    )
+
+
+def test_healthz():
+    r = client.get("/healthz")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+
+def test_index_page():
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "提交包预检" in r.text
+
+
+def test_healthy_has_no_violation():
+    r = _post((CASES / "healthy_submission.zip").read_bytes())
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["stats"]["violated"] == 0
+    assert body["ran_llm"] is False
+
+
+def test_bad_package_reports_violations():
+    body = _post((CASES / "case-02_medium.zip").read_bytes()).json()
+    assert body["stats"]["violated"] > 0
+    violated = {f["rule_id"] for f in body["findings"] if f["violated"]}
+    assert "R11" in violated
+
+
+def test_api_matches_pipeline():
+    """最关键的一条：API 与 CLI/流水线结论必须完全一致。"""
+    data = (CASES / "case-03_severe.zip").read_bytes()
+    body = _post(data).json()
+    findings, _meta = scan_zip(CASES / "case-03_severe.zip")
+    api_violated = {f["rule_id"] for f in body["findings"] if f["violated"]}
+    core_violated = {f.rule_id for f in findings if f.violated}
+    assert api_violated == core_violated
+
+
+def test_report_roundtrip():
+    body = _post((CASES / "case-01_mild.zip").read_bytes()).json()
+    r = client.get(body["report_url"])
+    assert r.status_code == 200
+    assert "提交包预检报告" in r.text
+    assert "R01" in r.text
+
+
+def test_reject_non_zip_suffix():
+    r = client.post(
+        "/api/check",
+        files={"file": ("a.txt", b"x", "text/plain")},
+        data={"route": "fast"},
+    )
+    assert r.status_code == 400
+
+
+def test_reject_broken_zip():
+    r = _post(b"this is not a zip")
+    assert r.status_code == 400
+    assert "解包" in r.json()["detail"] or "扫描" in r.json()["detail"]
+
+
+def test_reject_unknown_route():
+    r = _post((CASES / "healthy_submission.zip").read_bytes(), route="nope")
+    assert r.status_code == 400
+
+
+def test_report_404():
+    assert client.get("/api/report/deadbeefdead").status_code == 404
