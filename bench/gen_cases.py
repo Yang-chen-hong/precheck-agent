@@ -227,6 +227,18 @@ def make_case_11(case_dir):
     (case_dir / "src" / "main.py").write_text("print('run')\n", encoding="utf-8")
 
 
+
+def make_case_12(case_dir):
+    """结构全过、报告却是空壳：没有章节标题，正文是 140 字废话（≥100 字，R20 不报）。
+
+    这个 case 是给 fast 路由准备的「陷阱」：确定性 19 条全过，
+    但语义层该报 R07–R10 —— 用来暴露「全过就跳过 LLM」的风险。
+    """
+    make_healthy(case_dir)
+    filler = "本项目按照课程要求完成了相应的工作内容，代码结构清晰，运行过程稳定，各项指标均达到预期水平。" * 4
+    _replace_report(case_dir, [(0, filler)])
+
+
 def pack(case_dir, zip_path):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in case_dir.rglob("*"):
@@ -303,6 +315,7 @@ def main():
     build("case-09", make_case_09, "case-09_nested_zip.zip")
     build("case-10", make_case_10, "case-10_messy_name.zip")
     build("case-11", make_case_11, "case-11_no_entry.zip")
+    build("case-12", make_case_12, "case-12_clean_shell.zip")
 
     if "--verify" in sys.argv:
         print("\n=== 自检 healthy 包 ===")

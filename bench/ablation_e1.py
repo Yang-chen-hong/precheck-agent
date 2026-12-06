@@ -35,6 +35,7 @@ from precheck.kernel.budget import Budget  # noqa: E402
 from precheck.kernel.loop import AgentLoop  # noqa: E402
 from precheck.llm.client import build_provider  # noqa: E402
 from precheck.rules.engine import RuleEngine, open_submission  # noqa: E402
+from precheck.router import decide  # noqa: E402
 from precheck.tools.base import LocalToolbox  # noqa: E402
 from precheck.trace.recorder import TraceRecorder  # noqa: E402
 
@@ -171,15 +172,52 @@ def run_hybrid(case: str) -> tuple[set[str], int, int]:
     return pred, result.tokens, result.steps
 
 
-RUNNERS = {"rules": run_rules, "llm": run_llm, "hybrid": run_hybrid}
+def _run_routed(case: str, policy: str) -> tuple[set[str], int, int]:
+    """自适应路由：先跑规则，再决定要不要上 LLM（跳过时 token/步数记 0）。"""
+    engine = RuleEngine()
+    with open_submission(CASES / f"{load_truth(case)['zip']}") as (root, _meta):
+        findings = engine.run(root)
+    det_pred = {f.rule_id for f in findings if f.violated}
+    if not decide(findings, policy).run_llm:
+        return det_pred, 0, 0
+    return run_hybrid(case)
+
+
+RUNNERS = {
+    "rules": run_rules,
+    "llm": run_llm,
+    "hybrid": run_hybrid,
+    "auto_safe": lambda case: _run_routed(case, "safe"),
+    "auto_fast": lambda case: _run_routed(case, "fast"),
+}
 
 
 # ---------- 主流程 ----------
 
+
+def fmt_runs(runs: list[dict], key: str) -> str:
+    """把 N 次重复的指标渲染成「均值」或「最小–最大（均值）」。"""
+    vals = [r[key] for r in runs if r.get(key) is not None]
+    if not vals:
+        return "—"
+    lo, hi, mean = min(vals), max(vals), sum(vals) / len(vals)
+    if hi - lo < 0.005:
+        return f"{mean:.0%}"
+    return f"{lo:.0%}–{hi:.0%}（均值 {mean:.0%}）"
+
+
+def fmt_tokens(runs: list[dict]) -> str:
+    vals = [r["tokens"] for r in runs]
+    lo, hi = min(vals), max(vals)
+    mean = sum(vals) / len(vals)
+    return f"{mean:.0f}" if lo == hi else f"{mean:.0f}（{lo}–{hi}）"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--configs", default="rules", help="逗号分隔：rules,llm,hybrid")
+    ap.add_argument("--configs", default="rules", help="逗号分隔：rules,llm,hybrid,auto_safe,auto_fast")
     ap.add_argument("--only", default=None, help="只跑某个 case，如 case-03")
+    ap.add_argument("--repeat", type=int, default=1, help="每个配置重复次数（LLM 有波动，建议 3）")
     args = ap.parse_args()
 
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
@@ -193,47 +231,49 @@ def main() -> int:
         if cfg not in RUNNERS:
             print(f"[SKIP] 未知配置 {cfg}")
             continue
-        print(f"\n=== 配置：{cfg} ===")
+        print(f"\n=== 配置：{cfg}（重复 {args.repeat} 次）===")
         case_sets[cfg] = set()
-        for case in cases:
-            try:
-                pred, tokens, steps = RUNNERS[cfg](case)
-            except Exception as exc:  # noqa: BLE001 - 单个 case 失败不中断实验
-                print(f"  [FAIL] {case}: {type(exc).__name__}: {exc}")
-                continue
-            truth = truth_ids(case)
-            recall, precision = score(pred, truth)
-            case_sets[cfg].add(case)
-            detail.append({
-                "config": cfg, "case": case,
-                "tp": len(pred & truth), "n_pred": len(pred), "n_truth": len(truth),
-                "recall": recall, "precision": precision,
-                "missing": sorted(truth - pred), "extra": sorted(pred - truth),
-                "tokens": tokens, "steps": steps,
-            })
-            print(f"  {case:10s} 召回 {fmt(recall):>4}  精确 {fmt(precision):>4}  "
-                  f"报出 {len(pred):>2}  真值 {len(truth):>2}  token {tokens:>6}")
+        runs: list[dict] = []
 
-        rows = [d for d in detail if d["config"] == cfg]
-        if rows:
-            tot_tp = sum(d["tp"] for d in rows)
-            tot_pred = sum(d["n_pred"] for d in rows)
-            tot_truth = sum(d["n_truth"] for d in rows)
-            summary.append({
-                "config": cfg,
-                "cases": len({d["case"] for d in rows}),
-                "recall": tot_tp / tot_truth if tot_truth else None,
-                "precision": tot_tp / tot_pred if tot_pred else None,
-                "tokens": sum(d["tokens"] for d in rows),
-                "steps": sum(d["steps"] for d in rows),
-                "tp": tot_tp, "n_pred": tot_pred, "n_truth": tot_truth,
-            })
+        for r in range(args.repeat):
+            tot_tp = tot_pred = tot_truth = tot_tokens = tot_steps = 0
+            for case in cases:
+                try:
+                    pred, tokens, steps = RUNNERS[cfg](case)
+                except Exception as exc:  # noqa: BLE001 - 单个 case 失败不中断实验
+                    print(f"  [FAIL] r{r+1} {case}: {type(exc).__name__}: {exc}")
+                    continue
+                truth = truth_ids(case)
+                recall, precision = score(pred, truth)
+                case_sets[cfg].add(case)
+                detail.append({
+                    "config": cfg, "case": case, "repeat": r + 1,
+                    "tp": len(pred & truth), "n_pred": len(pred), "n_truth": len(truth),
+                    "recall": recall, "precision": precision,
+                    "missing": sorted(truth - pred), "extra": sorted(pred - truth),
+                    "tokens": tokens, "steps": steps,
+                })
+                tot_tp += len(pred & truth)
+                tot_pred += len(pred)
+                tot_truth += len(truth)
+                tot_tokens += tokens
+                tot_steps += steps
+            if tot_truth:
+                runs.append({
+                    "recall": tot_tp / tot_truth,
+                    "precision": tot_tp / tot_pred if tot_pred else None,
+                    "tokens": tot_tokens, "steps": tot_steps,
+                })
+
+        if runs:
+            print(f"  召回 {fmt_runs(runs, 'recall')}　精确 {fmt_runs(runs, 'precision')}"
+                  f"　token {fmt_tokens(runs)}")
+            summary.append({"config": cfg, "cases": len(case_sets[cfg]), "runs": runs})
 
     if not summary:
         print("没有可汇总的结果")
         return 1
 
-    # 可比性检查：三个配置必须跑同一批 case
     sets = [case_sets.get(s["config"], set()) for s in summary]
     multi_config = len(sets) > 1
     comparable = (not multi_config) or all(s == sets[0] for s in sets)
@@ -242,47 +282,52 @@ def main() -> int:
     print("| 配置 | case | 召回 | 精确率 | 报出 | 真值 | 漏检 | 误报 | token |")
     print("|---|---|---|---|---|---|---|---|---|")
     for d in detail:
+        if d["repeat"] != 1 and args.repeat > 1:
+            continue
         print(f"| {d['config']} | {d['case']} | {fmt(d['recall'])} | {fmt(d['precision'])} "
               f"| {d['n_pred']} | {d['n_truth']} | {','.join(d['missing']) or '—'} "
               f"| {','.join(d['extra']) or '—'} | {d['tokens']} |")
 
-    print("\n## 汇总（微平均）\n")
+    print("\n## 汇总（微平均，N=%d 次重复）\n" % args.repeat)
     print("| 配置 | 用例数 | 召回 | 精确率 | 总 token | 总步数 |")
     print("|---|---|---|---|---|---|")
     for s in summary:
-        print(f"| {s['config']} | {s['cases']} | {fmt(s['recall'])} | {fmt(s['precision'])} "
-              f"| {s['tokens']} | {s['steps']} |")
+        print(f"| {s['config']} | {s['cases']} | {fmt_runs(s['runs'], 'recall')} "
+              f"| {fmt_runs(s['runs'], 'precision')} | {fmt_tokens(s['runs'])} "
+              f"| {sum(r['steps'] for r in s['runs']) / len(s['runs']):.0f} |")
 
     if not comparable:
-        print("\n[WARN] 三种配置跑的 case 集合不一致，这张表**不可直接横向比较**。")
+        print("\n[WARN] 各配置跑的 case 集合不一致，这张表**不可直接横向比较**。")
         print(f"       case 集合：{ {c: sorted(v) for c, v in case_sets.items()} }")
 
     DETAIL_JSON.write_text(json.dumps(detail, ensure_ascii=False, indent=2), "utf-8")
     print(f"\n逐 case 明细已写入：{DETAIL_JSON}")
 
     lines = [
-        "# E1 消融结果（规则 vs LLM vs 混合）",
+        "# E1 消融结果（规则 / LLM / 混合 / 自适应路由）",
         "",
-        f"> 生成：`python bench/ablation_e1.py --configs {','.join(s['config'] for s in summary)}`"
-        + (f" --only {args.only}" if args.only else ""),
+        f"> 生成：`python bench/ablation_e1.py --configs {','.join(s['config'] for s in summary)}"
+        f" --repeat {args.repeat}`" + (f" --only {args.only}" if args.only else ""),
         f"> case 集合：{', '.join(sorted(sets[0])) if sets else '—'}；"
         + ("仅单一配置" if not multi_config
-           else ("三配置一致，可横向比较" if comparable else "**三配置不一致，不可横向比较**")),
-        "> 单次运行（无重复实验），LLM 配置 temperature=0.0 / 混合配置 0.2。",
+           else ("各配置一致，可横向比较" if comparable else "**各配置不一致，不可横向比较**")),
+        f"> 每个配置重复 {args.repeat} 次；区间为 min–max，括号内为均值。",
         "",
         "## 汇总（微平均）",
         "",
         "| 配置 | 用例数 | 召回 | 精确率 | 总 token | 总步数 |",
         "|---|---|---|---|---|---|",
     ]
-    lines += [f"| {s['config']} | {s['cases']} | {fmt(s['recall'])} | {fmt(s['precision'])} "
-              f"| {s['tokens']} | {s['steps']} |" for s in summary]
-    lines += ["", "## 逐 case 明细", "",
+    lines += [f"| {s['config']} | {s['cases']} | {fmt_runs(s['runs'], 'recall')} "
+              f"| {fmt_runs(s['runs'], 'precision')} | {fmt_tokens(s['runs'])} "
+              f"| {sum(r['steps'] for r in s['runs']) / len(s['runs']):.0f} |" for s in summary]
+    lines += ["", "## 逐 case 明细（第 1 次重复）", "",
               "| 配置 | case | 召回 | 精确率 | 报出 | 真值 | 漏检 | 误报 | token |",
               "|---|---|---|---|---|---|---|---|---|"]
     lines += [f"| {d['config']} | {d['case']} | {fmt(d['recall'])} | {fmt(d['precision'])} "
               f"| {d['n_pred']} | {d['n_truth']} | {','.join(d['missing']) or '—'} "
-              f"| {','.join(d['extra']) or '—'} | {d['tokens']} |" for d in detail]
+              f"| {','.join(d['extra']) or '—'} | {d['tokens']} |"
+              for d in detail if args.repeat == 1 or d["repeat"] == 1]
     lines += ["", "> 召回/精确率为 — 表示该 case 无可判定项（如健康包、套目录包），不是 100%。"]
     RESULTS_MD.write_text("\n".join(lines) + "\n", "utf-8")
     print(f"结果已写入：{RESULTS_MD}")

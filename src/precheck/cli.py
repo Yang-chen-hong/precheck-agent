@@ -16,6 +16,7 @@ from rich.table import Table
 
 from . import __version__
 from .config import load_settings
+from .router import decide
 from .kernel.budget import Budget
 from .kernel.loop import AgentLoop
 from .llm.base import Step, ToolCall
@@ -129,11 +130,34 @@ def check(
     max_steps: int = typer.Option(12, "--max-steps", help="最大步数预算"),
     report: Optional[Path] = typer.Option(None, "--report", help="把报告写到指定 markdown 路径"),
     guidance: str = typer.Option("full", "--guidance", help="prompt 策略：full=步骤清单 / goal=只给目标（E5 消融用）"),
+    route: str = typer.Option("off", "--route", help="自适应路由：off / safe（无报告或报告打不开才跳过 LLM）/ fast（确定性全过就跳过）"),
 ) -> None:
     """对一个提交包跑一次预检。"""
     if not zip_path.exists():
         console.print(f"[red]找不到文件：{zip_path}[/red]")
         raise typer.Exit(code=2)
+
+    if route not in {"off", "safe", "fast"}:
+        console.print(f"[red]未知 route：{route}，可选 off / safe / fast[/red]")
+        raise typer.Exit(code=2)
+
+    # 便宜的先跑：确定性规则零成本，先据此决定要不要上 LLM
+    findings, meta, sem_total = _collect_findings(zip_path)
+    if route != "off":
+        decision = decide(findings, route)
+        if not decision.run_llm:
+            merged = report or (Path("reports") / f"{zip_path.stem}-report.md")
+            write_report(
+                findings, meta, merged,
+                zip_name=zip_path.name,
+                semantic_total=sem_total if decision.semantic_applicable else 0,
+            )
+            console.print(Panel(decision.reason, title=f"路由 · {decision.policy} · 跳过 LLM",
+                                border_style="cyan"))
+            det = sum(1 for f in findings if f.violated)
+            console.print(f"[dim]合并报告：确定性违规 {det} 条 + 语义 0 条 → {merged}[/dim]")
+            critical = any(f.violated and f.severity == "critical" for f in findings)
+            raise typer.Exit(code=1 if critical else 0)
 
     if transport == "local":
         toolbox = LocalToolbox()
@@ -175,8 +199,7 @@ def check(
     )
     console.print(f"[dim]trace 已落盘：{result.trace_path}[/dim]")
 
-    # ---- 双通道合流：确定性引擎结果 + Agent 判定的语义结论 → 一份报告 ----
-    findings, meta, sem_total = _collect_findings(zip_path)
+    # ---- 双通道合流：确定性结果（路由阶段已算好）+ Agent 的语义结论 → 一份报告 ----
     merged = report or (Path("reports") / f"{result.trace_id}.md")
     write_report(
         findings, meta, merged,

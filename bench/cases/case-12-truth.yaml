@@ -1,0 +1,13 @@
+case: case-12
+zip: case-12_clean_shell.zip
+description: 结构全过、报告却是空壳 —— 没有章节标题，正文是 130 字废话。专治 fast 路由
+expected_defect_count: 4
+defects:
+- rule: R07
+  desc: 报告没有任何章节标题，缺「实验目的」
+- rule: R08
+  desc: 报告缺「实验原理」
+- rule: R09
+  desc: 报告缺「实现过程」
+- rule: R10
+  desc: 报告缺「结果分析/总结」
