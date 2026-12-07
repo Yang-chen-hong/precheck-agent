@@ -21,6 +21,7 @@ from .kernel.budget import Budget
 from .kernel.loop import AgentLoop
 from .llm.base import Step, ToolCall
 from .llm.client import MockProvider, build_provider
+from .multi import Orchestrator
 from .report import write_report
 from .rules.engine import Finding, RuleEngine, SubmissionMeta, open_submission
 from .tools.base import LocalToolbox
@@ -73,6 +74,22 @@ def _mock_script(zip_path: Path) -> list[Step]:
         Step(thought="先解包看目录结构。", tool_calls=[ToolCall("unpack_submission", {"zip_path": str(zip_path)})]),
         Step(thought="再看代码有没有语法错误。", tool_calls=[ToolCall("check_python_syntax", {})]),
         Step(thought="信息够了，给结论。", final="（离线 mock）已完成解包与语法检查，结论见上方观察。"),
+    ]
+
+
+def _subagent_mock_script(rule_id: str) -> list[Step]:
+    """--multi --mock 的子 Agent 脚本：每条规则一个子 Agent，走完取证→登记流程。"""
+    return [
+        Step(thought="先看提交包里有哪些文件。", tool_calls=[ToolCall("list_files", {})]),
+        Step(thought="读报告标题结构。", tool_calls=[ToolCall("read_docx_headings", {"rel_path": "report.docx"})]),
+        Step(
+            thought=f"{rule_id} 判定完成。",
+            tool_calls=[ToolCall("record_semantic_verdict", {
+                "rule_id": rule_id, "verdict": "pass",
+                "evidence": "mock：标题命中关键词", "confidence": 0.9,
+            })],
+        ),
+        Step(final=f"{rule_id} 语义判定完成。"),
     ]
 
 
@@ -131,6 +148,7 @@ def check(
     report: Optional[Path] = typer.Option(None, "--report", help="把报告写到指定 markdown 路径"),
     guidance: str = typer.Option("full", "--guidance", help="prompt 策略：full=步骤清单 / goal=只给目标（E5 消融用）"),
     route: str = typer.Option("off", "--route", help="自适应路由：off / safe（无报告或报告打不开才跳过 LLM）/ fast（确定性全过就跳过）"),
+    multi: bool = typer.Option(False, "--multi", help="Super Agent 集群：4 个子 Agent 并行判 R07–R10（B4 加分项）"),
 ) -> None:
     """对一个提交包跑一次预检。"""
     if not zip_path.exists():
@@ -158,6 +176,55 @@ def check(
             console.print(f"[dim]合并报告：确定性违规 {det} 条 + 语义 0 条 → {merged}[/dim]")
             critical = any(f.violated and f.severity == "critical" for f in findings)
             raise typer.Exit(code=1 if critical else 0)
+
+    # ---------- Super Agent 集群（--multi）----------
+    if multi:
+        if mock or backend == "mock":
+            provider_factory = lambda rid: MockProvider(_subagent_mock_script(rid))
+        else:
+            settings = load_settings(backend)
+            provider_factory = lambda rid: build_provider(settings)
+
+        orch = Orchestrator(provider_factory)
+        console.print(Panel(
+            "4 个子 Agent 并行判定 R07–R10\n"
+            "子 Agent 不互相对话，只走黑板 + 结构化任务包",
+            title="Super Agent 集群 · B4", border_style="magenta",
+        ))
+        orch_result = orch.run(zip_path, findings)
+        verdicts = orch_result.verdicts
+
+        # 黑板状态表
+        table = Table(title="子 Agent 状态（黑板）", show_lines=False)
+        table.add_column("规则", width=5)
+        table.add_column("状态", width=10)
+        table.add_column("判定", width=6)
+        table.add_column("置信度", width=8)
+        table.add_column("依据", overflow="fold")
+        for rid, status in orch_result.blackboard.statuses.items():
+            r = orch_result.blackboard.get_result(rid)
+            verdict = r.verdict if r and r.status == "ok" else "—"
+            conf = f"{r.confidence:.0%}" if r and r.status == "ok" else "—"
+            ev = (r.evidence[:80] if r else "") or ""
+            table.add_row(rid, status, verdict, conf, ev)
+        console.print(table)
+        if orch_result.conflicts:
+            console.print(Panel("\n".join(orch_result.conflicts), title="冲突消解记录", border_style="yellow"))
+
+        merged = report or (Path("reports") / f"{zip_path.stem}-multi-report.md")
+        write_report(
+            findings, meta, merged,
+            zip_name=zip_path.name, semantic_notes=verdicts, semantic_total=sem_total,
+        )
+        det_violated = sum(1 for f in findings if f.violated)
+        sem_failed = sum(1 for v in verdicts if v.get("verdict") == "fail")
+        console.print(
+            f"[dim]合并报告：确定性违规 {det_violated} 条 + 语义违规 {sem_failed} 条"
+            f"（语义已判定 {len(verdicts)}/{sem_total}）→ {merged}[/dim]"
+        )
+        if sem_failed or det_violated:
+            raise typer.Exit(code=1)
+        return
 
     if transport == "local":
         toolbox = LocalToolbox()
