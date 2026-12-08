@@ -91,7 +91,7 @@ MCPToolbox(server_args=[python, -m, precheck.mcp.server])
 
 ## 五、MCP Server 暴露哪些工具
 
-`mcp/server.py` 里，MCP Server 把 `LocalToolbox` 的 10 个工具**通过 MCP 协议暴露出来**。
+`mcp/server.py` 里，MCP Server 把工具**通过 MCP 协议暴露出来**：10 个本地工具 + `get_semantic_verdicts` + `reset_session` = 12 个。
 VS Code 装了 MCP 扩展后连这个 server，就能直接调这些工具检查 zip 包。
 
 这就是"工具可复用"的意思——同一个 server，我们的 Agent 和其他客户端都能用。

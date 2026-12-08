@@ -68,7 +68,7 @@ precheck scan bench/cases/case-02_medium.zip --report reports/case-02.md
 src/precheck/
   kernel/      T-A-O 主循环、预算、规划、反思
   llm/         多后端适配（DeepSeek / Qwen / Ollama / mock）
-  tools/       ToolBox 协议 + LocalToolbox（8 工具，Day 3 加 MCPToolbox）
+  tools/       ToolBox 协议 + LocalToolbox（10 工具）+ MCPToolbox（stdio 客户端）
   trace/       trace 落盘与回放
   multi/       Super Agent 调度 + 4 子 Agent
   rules/       23 条规则 checklist.yaml + engine.py + report.py
@@ -87,7 +87,7 @@ tests/         64 项离线测试
 | 老师要求 | 我的实现 |
 |---|---|
 | ① T-A-O 工作循环 | `kernel/loop.py` 显式状态机，三终止条件 |
-| ② MCP + 工具调用 | `src/precheck/mcp/server.py` 8 工具，动态发现 |
+| ② MCP + 工具调用 | `src/precheck/mcp/server.py` 暴露 12 个工具，运行时 `list_tools` 动态发现 |
 | ③ 多入口 | `cli.py` / `api.py` / Web 页面共用 `pipeline.scan_zip`，测试断言三者结论一致 |
 | ④ Super Agent 加分 | 4 子 Agent + 黑板 + 降级 + 自适应路由 |
 
