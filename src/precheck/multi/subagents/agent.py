@@ -7,6 +7,13 @@
 - 原单 Agent 要同时判 4 条，容易漏判（Day 6 发现 case-01 时有 4 条没登记完就 final）；
 - 拆成 4 个后每个子 Agent 的任务边界极清晰，"判完就收工"，漏判率下降；
 - 这也是消融实验 E2（单 Agent vs 集群）要对比的核心变量。
+
+为什么把证据直接塞进 prompt（v2 修正）：
+- v1 让子 Agent 自己 list_files / read_docx_headings / search_text 摸证据，
+  结果它逐词 search（"目的""引言""实验"…），6 步预算用完还没登记判定，
+  case-05 上 4 个子 Agent 有 3 个失败降级；
+- v2 由编排器一次性提取标题证据随任务包下发，子 Agent 2–3 步就能判完。
+  分工变成：**确定性提取归编排器，语义判断归子 Agent**。
 """
 from __future__ import annotations
 
@@ -22,16 +29,20 @@ from ..blackboard import Blackboard, SubAgentResult, TaskPackage
 
 SUB_AGENT_TASK = """你是语义规则判定子 Agent，**只负责这一条规则**：{rule_id} —— {desc}
 
-判定标准：报告是否包含「{section}」类章节。
+判定标准：报告是否包含「{section}」类章节（标题语义相近即可，不要求字字吻合）。
 
-提交包已解包到沙箱，请按以下步骤：
-1. 用 list_files 找到 .docx 报告；
-2. 用 read_docx_headings 查看报告标题结构；
-3. 判断是否存在与「{section}」对应的章节（标题语义相近即可，不要求字字吻合）；
-4. 调用 record_semantic_verdict 登记：rule_id={rule_id}，verdict=pass/fail，
-   evidence=引用你看到的实际标题原文，confidence=0~1。
+编排器已经把证据提取好了，直接用：
+{evidence}
 
-只判 {rule_id} 这一条，不要管其他规则。登记完就给结论。
+工作方式：
+1. 先基于上面这份标题证据做判断；
+2. 只有在证据明显不足时，才补一次 read_text 读报告正文；
+   **不要逐个关键词去 search_text 试**——那是浪费步数，你只有 8 步；
+3. 立刻调用 record_semantic_verdict 登记：rule_id={rule_id}，verdict=pass/fail，
+   evidence=引用你看到的实际标题原文（或说明"报告没有任何标题"），confidence=0~1；
+4. 登记完就给最终结论，不要再继续探索。
+
+只判 {rule_id} 这一条。**没登记判定 = 本次判定作废**，所以登记优先于"再查一下"。
 """
 
 
@@ -44,7 +55,7 @@ class SubAgent:
         blackboard: Blackboard,
         provider_factory: Callable[[str], Provider],
         *,
-        max_steps: int = 6,
+        max_steps: int = 8,
         trace_dir: Path | None = None,
     ) -> None:
         self.task = task
@@ -76,6 +87,7 @@ class SubAgent:
                 rule_id=rule_id,
                 desc=self.task.desc,
                 section=self.task.section,
+                evidence=self.task.evidence or "（编排器未提供证据）",
             )
             loop.run(task_text)
 

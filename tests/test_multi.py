@@ -218,3 +218,29 @@ def test_cli_multi_mock_跑通并写报告(tmp_path: Path) -> None:
     text = report.read_text(encoding="utf-8")
     assert "预检报告" in text
     assert "语义规则 4 条" in text
+
+
+def test_任务包携带预提取证据(tmp_path: Path) -> None:
+    """子 Agent 不该自己摸证据：任务包里必须带好标题列表。"""
+    zip_path = make_submission_zip(tmp_path, [(1, "实验目的"), (1, "实验原理"), (0, "正文")])
+    engine = RuleEngine()
+    with open_submission(zip_path) as (root, _meta):
+        findings = engine.run(root)
+
+    orch = Orchestrator(lambda rid: MockProvider([Step(final="跳过")]))
+    result = orch.run(zip_path, findings)
+
+    evidence = result.blackboard.tasks["R07"].evidence
+    assert "实验目的" in evidence
+    assert "实验原理" in evidence
+
+
+def test_子Agent_prompt_把证据写进去() -> None:
+    from precheck.multi.subagents.agent import SUB_AGENT_TASK
+
+    text = SUB_AGENT_TASK.format(
+        rule_id="R07", desc="报告包含实验目的", section="实验目的|目的",
+        evidence="报告标题：实验目的、实验原理",
+    )
+    assert "报告标题：实验目的、实验原理" in text
+    assert "没登记判定 = 本次判定作废" in text

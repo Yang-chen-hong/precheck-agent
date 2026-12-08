@@ -23,12 +23,18 @@ class TaskPackage:
     """派发给一个子 Agent 的结构化任务包。
 
     子 Agent 只看这个包，不看其他 Agent 的状态 —— 这是"不互相对话"的落地。
+
+    `evidence` 是编排器**预先提取好的证据**（报告标题列表）。
+    为什么要有它：一开始让子 Agent 自己用 list_files/read_docx_headings/search_text
+    去摸证据，结果模型逐词 search（"目的""引言""实验"…），6 步预算耗尽还没登记判定。
+    现在的分工是：**确定性提取归编排器，语义判断归子 Agent**，子 Agent 拿到证据直接判。
     """
 
     rule_id: str
     desc: str
     section: str  # 标题关键词，如 "实验目的|目的|引言|概述"
-    report_files: list[str]  # 候选报告路径（相对 root），子 Agent 自己挑一个读
+    report_files: list[str]  # 候选报告路径（相对 root）
+    evidence: str = ""  # 编排器预提取的证据（标题列表 / 无标题说明）
 
 
 @dataclass

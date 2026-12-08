@@ -65,14 +65,20 @@ class Orchestrator:
         with open_submission(zip_path) as (root, _meta):
             bb = Blackboard(root=root, findings=findings)
             report_files = self._find_reports(root)
+            headings = self._all_headings(root)
+            evidence = (
+                "报告标题：" + "、".join(headings)
+                if headings else "（报告没有任何标题样式）"
+            )
 
-            # 1. 分解：每条语义规则 → 一个任务包
+            # 1. 分解：每条语义规则 → 一个任务包（证据随包下发，子 Agent 不用自己摸）
             for r in sem_rules:
                 bb.post_task(TaskPackage(
                     rule_id=r["id"],
                     desc=r["desc"],
                     section=r.get("section", ""),
                     report_files=report_files,
+                    evidence=evidence,
                 ))
 
             # 2. 派发：并行跑 4 个子 Agent
@@ -203,6 +209,27 @@ class Orchestrator:
         )
 
     @staticmethod
+    def _all_headings(root: Path) -> list[str]:
+        """一次性提取报告里的所有标题（任务包与确定性检查共用，避免读两遍）。"""
+        try:
+            from docx import Document
+        except ImportError:
+            return []
+        headings: list[str] = []
+        for p in root.rglob("*.docx"):
+            if not p.is_file():
+                continue
+            try:
+                doc = Document(str(p))
+            except Exception:  # noqa: BLE001 - 坏 docx 跳过
+                continue
+            for para in doc.paragraphs:
+                text = para.text.strip()
+                if text and para.style.name.startswith("Heading"):
+                    headings.append(text)
+        return headings
+
+    @staticmethod
     def _heading_check(root: Path, section_keywords: str) -> tuple[str, float, str] | None:
         """确定性标题检查：读所有 docx 的标题，看是否有关键词命中。
 
@@ -215,26 +242,10 @@ class Orchestrator:
         if not keywords:
             return None
 
-        reports = [p for p in root.rglob("*.docx") if p.is_file()]
-        if not reports:
+        if not any(p.is_file() for p in root.rglob("*.docx")):
             return None
 
-        try:
-            from docx import Document
-        except ImportError:
-            return None
-
-        all_headings: list[str] = []
-        for p in reports:
-            try:
-                doc = Document(str(p))
-            except Exception:  # noqa: BLE001 - 坏 docx 跳过
-                continue
-            for para in doc.paragraphs:
-                text = para.text.strip()
-                if text and para.style.name.startswith("Heading"):
-                    all_headings.append(text)
-
+        all_headings = Orchestrator._all_headings(root)
         if not all_headings:
             return ("fail", 0.9, "报告无任何标题样式")
 

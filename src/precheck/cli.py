@@ -185,7 +185,7 @@ def check(
             settings = load_settings(backend)
             provider_factory = lambda rid: build_provider(settings)
 
-        orch = Orchestrator(provider_factory)
+        orch = Orchestrator(provider_factory, trace_dir=Path("traces"))
         console.print(Panel(
             "4 个子 Agent 并行判定 R07–R10\n"
             "子 Agent 不互相对话，只走黑板 + 结构化任务包",
