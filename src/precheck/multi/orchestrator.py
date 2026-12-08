@@ -33,6 +33,9 @@ class OrchestratorResult:
     verdicts: list[dict[str, Any]]   # 给 report.py 用的语义判定
     blackboard: Blackboard           # 留痕：每个子 Agent 的状态与原始结论
     conflicts: list[str]             # 冲突消解记录（答辩时讲"我们怎么处理分歧"）
+    tokens: int = 0                  # 所有子 Agent 的 token 汇总（E2 用）
+    steps: int = 0                   # 所有子 Agent 的步数汇总
+    complete_rate: float = 0.0      # 语义登记完整率（ok 子 Agent / 总数）
 
 
 class Orchestrator:
@@ -106,7 +109,17 @@ class Orchestrator:
                 if verdict is not None:
                     verdicts.append(verdict)
 
-        return OrchestratorResult(verdicts=verdicts, blackboard=bb, conflicts=conflicts)
+        # 汇总子 Agent 级别的 token / 步数 / 完整率
+        total_tokens = sum(r.tokens for r in bb.results.values())
+        total_steps = sum(r.steps for r in bb.results.values())
+        n_rules = len(bb.tasks)
+        n_ok = sum(1 for r in bb.results.values() if r.status == "ok" and r.verdict in {"pass", "fail"})
+        complete_rate = n_ok / n_rules if n_rules else 0.0
+
+        return OrchestratorResult(
+            verdicts=verdicts, blackboard=bb, conflicts=conflicts,
+            tokens=total_tokens, steps=total_steps, complete_rate=complete_rate,
+        )
 
     # ---------- 派发 ----------
 

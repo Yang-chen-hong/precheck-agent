@@ -47,6 +47,8 @@ class SubAgentResult:
     evidence: str
     status: str = "ok"  # ok / failed / timeout
     error: str = ""
+    tokens: int = 0
+    steps: int = 0
 
 
 class Blackboard:

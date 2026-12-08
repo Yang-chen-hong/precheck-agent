@@ -89,20 +89,21 @@ class SubAgent:
                 section=self.task.section,
                 evidence=self.task.evidence or "（编排器未提供证据）",
             )
-            loop.run(task_text)
+            run_result = loop.run(task_text)
+            tokens, steps = run_result.tokens, run_result.steps
 
             v = toolbox.verdict
             if v is None:
                 result = SubAgentResult(
                     rule_id=rule_id, verdict="", confidence=0.0,
                     evidence="子 Agent 未登记判定结果", status="failed",
-                    error="no_verdict_recorded",
+                    error="no_verdict_recorded", tokens=tokens, steps=steps,
                 )
             else:
                 result = SubAgentResult(
                     rule_id=rule_id, verdict=v["verdict"],
                     confidence=v["confidence"], evidence=v["evidence"],
-                    status="ok",
+                    status="ok", tokens=tokens, steps=steps,
                 )
         except Exception as exc:  # noqa: BLE001 - 子 Agent 失败必须降级，不能炸编排器
             result = SubAgentResult(
