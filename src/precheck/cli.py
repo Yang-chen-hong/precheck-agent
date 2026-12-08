@@ -362,7 +362,7 @@ def serve(
 @app.command()
 def version() -> None:
     """打印版本。"""
-    console.print(f"precheck-agent {__version__}（Day 4：规则引擎 23 条 + 报告生成）")
+    console.print(f"precheck-agent {__version__}（Day 8：内核 + MCP + 规则引擎 + 路由 + 集群）")
 
 
 if __name__ == "__main__":
