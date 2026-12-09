@@ -40,3 +40,6 @@ desktop.ini
 
 # Ollama models
 .ollama/
+
+# Office 临时锁文件
+~\$*
