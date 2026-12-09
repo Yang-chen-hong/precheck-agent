@@ -125,25 +125,42 @@ def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
     return _extract(zip_path, Path(tempfile.mkdtemp(prefix="precheck-scan-")))
 
 
+FINAL_MARKERS = ("终稿", "最终", "定稿", "final", "提交版")
+DRAFT_MARKERS = ("初稿", "草稿", "draft", "旧版", "backup", "备份")
+
+
+def select_primary_report(root: Path) -> Path | None:
+    """多份报告时挑"最终版"来判定语义章节。
+
+    为什么不能合并所有 docx 的标题：学生常把初稿和终稿一起交，
+    初稿里的「结论」会给终稿的缺失打掩护（实测 case-20 就是这样漏报的）。
+    """
+    reports = [p for p in root.rglob("*")
+               if p.is_file() and p.suffix.lower() in {".docx", ".pdf"}]
+    if not reports:
+        return None
+    finals = [p for p in reports if any(m in p.name.lower() for m in FINAL_MARKERS)]
+    if finals:
+        return sorted(finals)[-1]
+    non_draft = [p for p in reports if not any(m in p.name.lower() for m in DRAFT_MARKERS)]
+    return sorted(non_draft or reports)[-1]
+
+
 def report_headings(root: Path) -> list[str]:
     """提取包内所有 docx 的标题（跨报告合并；多报告场景的取舍见 docs/09）。"""
     try:
         from docx import Document
     except ImportError:
         return []
-    out: list[str] = []
-    for p in root.rglob("*.docx"):
-        if not p.is_file():
-            continue
-        try:
-            doc = Document(str(p))
-        except Exception:  # noqa: BLE001 - 坏 docx 跳过（R19 会单独报）
-            continue
-        for para in doc.paragraphs:
-            text = para.text.strip()
-            if text and para.style.name.startswith("Heading"):
-                out.append(text)
-    return out
+    primary = select_primary_report(root)
+    if primary is None or primary.suffix.lower() != ".docx":
+        return []
+    try:
+        doc = Document(str(primary))
+    except Exception:  # noqa: BLE001 - 坏 docx 跳过（R19 会单独报）
+        return []
+    return [para.text.strip() for para in doc.paragraphs
+            if para.text.strip() and para.style.name.startswith("Heading")]
 
 
 def detect_profile(root: Path) -> str:

@@ -47,6 +47,14 @@ TASK_TEMPLATE = """请检查提交包 {zip_path} 是否符合课程设计的交�
 """
 
 
+TASK_FOLLOWUP = """上一次检查只登记了部分语义判定，还缺：{missing}。
+
+请**只针对这些规则**补做判定：读取报告的标题结构（必要时读一点正文），
+逐条调用 record_semantic_verdict 登记 rule_id / verdict / evidence / confidence，
+然后给一句结论。不要重复已经登记过的规则，也不要做其他检查。
+"""
+
+
 TASK_GOAL = """请检查提交包 {zip_path} 是否符合课程设计的交付要求。
 
 可用工具（自己判断用哪些、什么顺序）：
@@ -263,6 +271,21 @@ def check(
         result = loop.run(task)
         # 必须在 close 之前取：MCP 模式下判定结果存在 server 进程内存里
         verdicts = _collect_verdicts(toolbox)
+
+        # 语义登记完整性自检：4 条没登记全就补一次（偶发漏登是实测见过的问题）
+        offline = mock or backend == "mock"
+        if not offline and len(verdicts) < sem_total:
+            from .rules.engine import RuleEngine
+
+            done = {v.get("rule") for v in verdicts}
+            missing = [r["id"] for r in RuleEngine().semantic_rules if r["id"] not in done]
+            if missing:
+                console.print(f"[yellow]语义登记 {len(verdicts)}/{sem_total}，补登：{missing}[/yellow]")
+                retry_loop = AgentLoop(
+                    provider, toolbox, recorder=TraceRecorder(), budget=Budget(max_steps=6),
+                )
+                retry_loop.run(TASK_FOLLOWUP.format(missing="、".join(missing)))
+                verdicts = _collect_verdicts(toolbox)
     finally:
         toolbox.close()
 

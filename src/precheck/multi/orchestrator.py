@@ -224,24 +224,10 @@ class Orchestrator:
 
     @staticmethod
     def _all_headings(root: Path) -> list[str]:
-        """一次性提取报告里的所有标题（任务包与确定性检查共用，避免读两遍）。"""
-        try:
-            from docx import Document
-        except ImportError:
-            return []
-        headings: list[str] = []
-        for p in root.rglob("*.docx"):
-            if not p.is_file():
-                continue
-            try:
-                doc = Document(str(p))
-            except Exception:  # noqa: BLE001 - 坏 docx 跳过
-                continue
-            for para in doc.paragraphs:
-                text = para.text.strip()
-                if text and para.style.name.startswith("Heading"):
-                    headings.append(text)
-        return headings
+        """提取"最终版"报告的标题（多报告取舍见 engine.select_primary_report）。"""
+        from ..rules.engine import report_headings
+
+        return report_headings(root)
 
     @staticmethod
     def _heading_check(root: Path, section_keywords: str) -> tuple[str, float, str] | None:

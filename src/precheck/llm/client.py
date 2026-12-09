@@ -1,4 +1,4 @@
-"""两种 Provider 实现：真实模型（OpenAI 兼容协议）与离线 mock。
+﻿"""两种 Provider 实现：真实模型（OpenAI 兼容协议）与离线 mock。
 
 为什么抹平成同一个协议：内核 loop.py 只调用 `think()`，
 换 DeepSeek / Qwen / Ollama / mock 不需要改内核一行 —— 这也是答辩时
@@ -58,15 +58,15 @@ class OpenAIProvider:
             payload["tools"] = to_openai_tools(tools)
 
         last_err: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 resp = self.client.chat.completions.create(**payload)
                 break
             except Exception as exc:  # noqa: BLE001 - 网络/限流都按可重试处理
                 last_err = exc
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(min(2 ** attempt, 8))
         else:
-            raise RuntimeError(f"模型调用连续失败 3 次：{last_err}") from last_err
+            raise RuntimeError(f"模型调用连续失败 5 次：{last_err}") from last_err
 
         msg = resp.choices[0].message
         calls: list[ToolCall] = []

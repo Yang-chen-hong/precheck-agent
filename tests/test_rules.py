@@ -220,3 +220,14 @@ def test_语义覆盖度_无标题为假(tmp_path):
     covered, missing = RuleEngine().semantic_coverage(pkg)
     assert covered is False
     assert len(missing) == 4
+
+def test_多报告只判最终版(tmp_path):
+    """初稿和终稿都交时，语义章节只看终稿。"""
+    from precheck.rules.engine import select_primary_report
+
+    d = tmp_path / "report"
+    d.mkdir()
+    (d / "202530224014_杨陈宏_初稿.docx").write_bytes(b"x")
+    (d / "202530224014_杨陈宏_终稿.docx").write_bytes(b"x")
+    picked = select_primary_report(tmp_path)
+    assert picked is not None and picked.name.endswith("终稿.docx")

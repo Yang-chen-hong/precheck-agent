@@ -1,4 +1,4 @@
-# 规则清单 v0.5（2026-12-09）—— 23 条
+﻿# 规则清单 v0.5（2026-12-09）—— 23 条
 # 严重度唯一来源：truth.yaml 不写 severity，一律从这里读。
 # check_type:
 #   deterministic —— 规则引擎判定，零误报，允许 critical
@@ -208,7 +208,7 @@ rules:
     plain: 报告写了"为什么做这个实验"
     fix: 加一节「实验目的」，两三句话说清目标，以及你要解决什么问题。
     check: section_semantic
-    section: 实验目的|目的|引言|概述
+    section: 实验目的|目的|引言|概述|abstract|introduction
     fixable: true
 
   - id: R08
@@ -218,7 +218,7 @@ rules:
     plain: 报告写了"用了什么原理或方法"
     fix: 加一节「实验原理」，说明用到的理论、公式或技术路线。
     check: section_semantic
-    section: 实验原理|原理|方法|理论基础
+    section: 实验原理|原理|方法|理论基础|method|theory
     fixable: true
 
   - id: R09
@@ -228,7 +228,7 @@ rules:
     plain: 报告写了"具体是怎么做的"
     fix: 加一节「实现过程」，按步骤写清关键操作、遇到的问题和解决方式。
     check: section_semantic
-    section: 实现过程|实现|算法|设计
+    section: 实现过程|实现|算法|设计|implementation|case study
     fixable: true
 
   - id: R10
@@ -238,7 +238,7 @@ rules:
     plain: 报告写了"结果是什么、说明了什么"
     fix: 加一节「结果分析」，贴数据和截图，并解释为什么是这个结果。
     check: section_semantic
-    section: 结果分析|结果|总结|结论
+    section: 结果分析|结果|总结|结论|conclusion|results|discussion
     fixable: true
 
 # ===== 提交类型画像（跨专业支持）=====
@@ -257,6 +257,6 @@ profiles:
     # 会让"缺实验原理"的包被误判通过（实测踩过这个坑）。
     sections:
       R07: 摘要|引言|背景|目的|问题重述|abstract|introduction
-      R08: 方法|模型|理论|假设|method|model|theory
-      R09: 案例|论证|求解|过程|analysis|case
+      R08: 方法|模型|理论|假设|分析|method|model|theory
+      R09: 案例|论证|求解|过程|分析|analysis|case
       R10: 结论|总结|结果|讨论|conclusion|results|discussion

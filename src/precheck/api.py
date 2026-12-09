@@ -350,7 +350,19 @@ def _run_agent(zip_path: Path) -> list[dict]:
         provider = build_provider(load_settings(None))
         loop = AgentLoop(provider, toolbox, recorder=TraceRecorder(), budget=Budget(max_steps=14))
         loop.run(TASK_TEMPLATE.format(zip_path=str(zip_path)))
-        return toolbox.get_semantic_verdicts()
+        verdicts = toolbox.get_semantic_verdicts()
+
+        from .rules.engine import RuleEngine
+
+        done = {v.get("rule") for v in verdicts}
+        missing = [r["id"] for r in RuleEngine().semantic_rules if r["id"] not in done]
+        if missing:
+            from .cli import TASK_FOLLOWUP
+
+            retry = AgentLoop(provider, toolbox, recorder=TraceRecorder(), budget=Budget(max_steps=6))
+            retry.run(TASK_FOLLOWUP.format(missing="、".join(missing)))
+            verdicts = toolbox.get_semantic_verdicts()
+        return verdicts
     finally:
         toolbox.close()
 
