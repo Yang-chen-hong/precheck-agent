@@ -154,12 +154,14 @@ def api_check(
     file: UploadFile = File(...),
     route: str = Form("fast"),
     deep: bool = Form(False),
+    thread_id: str = Form(""),
     user: str = Depends(current_user),
 ) -> dict:
     """上传一个提交包做预检。
 
     - route=off/safe/fast：自适应路由策略（见 precheck.router）
     - deep=false（默认）：只跑确定性层，秒回；deep=true 才调用 LLM 判语义
+    - thread_id：传了就把这次结果追加到该对话，不传则新建一个对话
     """
     if not (file.filename or "").lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="只接受 .zip 提交包")
@@ -209,23 +211,37 @@ def api_check(
         # 建会话：后续追问都基于这一份结果，避免重复解包
         stats = stats_of(findings)
         items = findings_to_dict(findings)
-        session_id = uuid.uuid4().hex[:12]
-        session = build_session(
+
+        # 同一个对话里可以反复传包（改完再审），只有显式新建才另起一个对话
+        thread = _load_session(user, thread_id) if thread_id else None
+        if thread is None:
+            tid = uuid.uuid4().hex[:12]
+            thread = {
+                "created_at": time.time(),
+                "title": file.filename or "submission.zip",
+                "messages": [],
+            }
+        else:
+            tid = thread_id
+            thread.setdefault("messages", [])
+
+        thread.update(build_session(
             items, stats, ran_llm,
             zip_name=file.filename or "submission.zip",
             route_note=note,
-        )
-        session["created_at"] = time.time()
-        session["report_id"] = rid
-        session["messages"] = [
-            {"role": "me", "text": "📦 " + (file.filename or "submission.zip")},
-            {"role": "result", "data": {
-                "stats": stats, "findings": items, "verdicts": verdicts,
-                "ran_llm": ran_llm, "report_url": f"/api/report/{rid}",
-            }},
-        ]
-        SESSIONS[session_id] = session
-        _persist_session(user, session_id, session)
+        ))
+        thread["report_id"] = rid
+        thread["updated_at"] = time.time()
+        thread["title"] = file.filename or "submission.zip"
+        thread["messages"].append({"role": "me", "text": "📦 " + (file.filename or "submission.zip")})
+        thread["messages"].append({"role": "result", "data": {
+            "stats": stats, "findings": items, "verdicts": verdicts,
+            "ran_llm": ran_llm, "report_url": f"/api/report/{rid}",
+        }})
+
+        session_id = tid
+        SESSIONS[tid] = thread
+        _persist_session(user, tid, thread)
 
     return {
         "report_id": rid,
@@ -235,6 +251,7 @@ def api_check(
         "route_note": note,
         "ran_llm": ran_llm,
         "session_id": session_id,
+        "thread_id": session_id,
         "stats": stats,
         "findings": items,
     }
@@ -243,7 +260,6 @@ def api_check(
 class ChatIn(BaseModel):
     session_id: str
     question: str
-
 
 @app.get("/api/sessions")
 def api_sessions(user: str = Depends(current_user)) -> list[dict]:
@@ -258,9 +274,10 @@ def api_sessions(user: str = Depends(current_user)) -> list[dict]:
         st = s.get("stats", {})
         out.append({
             "session_id": p.stem,
-            "zip_name": s.get("zip_name", ""),
-            "created_at": s.get("created_at", 0),
+            "zip_name": s.get("title") or s.get("zip_name", ""),
+            "created_at": s.get("updated_at") or s.get("created_at", 0),
             "report_id": s.get("report_id", ""),
+            "checks": len([m for m in s.get("messages", []) if m.get("role") == "result"]),
             "critical": st.get("critical", 0),
             "warning": st.get("warning", 0),
             "suggestion": st.get("suggestion", 0),
@@ -385,6 +402,7 @@ INDEX_HTML = """<!doctype html>
   .cb.crit{background:rgba(255,92,92,.16);color:var(--red)}
   .cb.ok{background:rgba(61,220,151,.14);color:var(--green)}
   .cb.warn{background:rgba(255,176,32,.15);color:var(--amber)}
+  .cn{color:var(--dim2)}
   .side-foot{font-size:10.5px;color:var(--dim2);padding:10px 6px 0;line-height:1.5}
 
   /* ---------- 主区 ---------- */
@@ -739,6 +757,7 @@ async function loadConvs(){
     sid: s.session_id,
     zip: s.zip_name,
     ts: (s.created_at || 0) * 1000,
+    checks: s.checks || 1,
     crit: s.critical,
     warn: s.warning,
     report: s.report_id ? ('/api/report/' + s.report_id) : ''
@@ -787,10 +806,12 @@ function renderSide(){
     const badge = c.crit > 0 ? '<span class="cb crit">必须改 ' + c.crit + '</span>'
       : (c.warn > 0 ? '<span class="cb warn">需改 ' + c.warn + '</span>'
                     : '<span class="cb ok">通过</span>');
+    const n = c.checks || 1;
     return '<button class="conv' + (cur && c.sid === cur.sid ? ' on' : '') +
       '" data-id="' + c.sid + '">' +
       '<div class="ct">' + esc(c.zip || '未命名') + '</div>' +
-      '<div class="cm">' + t + ' ' + badge + '</div></button>';
+      '<div class="cm">' + t + ' ' + badge +
+      (n > 1 ? ' <span class="cn">' + n + ' 次</span>' : '') + '</div></button>';
   }).join('');
 }
 
@@ -830,6 +851,7 @@ async function doCheck(file){
   fd.append('file', file);
   fd.append('route', 'fast');
   fd.append('deep', $('deep').checked ? 'true' : 'false');
+  if (cur && cur.sid) fd.append('thread_id', cur.sid);
 
   try{
     const r = await api('/api/check', { method:'POST', body: fd });
@@ -837,11 +859,21 @@ async function doCheck(file){
     if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
     pending.remove();
 
-    cur = {
-      sid: j.session_id, zip: file.name, ts: Date.now(),
-      crit: j.stats.critical, warn: j.stats.warning, report: j.report_url
-    };
-    convs.unshift(cur);
+    const tid = j.thread_id || j.session_id;
+    let c = convs.find(x => x.sid === tid);
+    if (!c){
+      c = {sid: tid, zip: file.name, ts: Date.now(),
+           crit: j.stats.critical, warn: j.stats.warning,
+           report: j.report_url, checks: 1};
+      convs.unshift(c);
+    } else {
+      c.crit = j.stats.critical;
+      c.warn = j.stats.warning;
+      c.ts = Date.now();
+      c.report = j.report_url;
+      c.checks = (c.checks || 1) + 1;
+    }
+    cur = c;
     renderSide(); updateHead();
     renderResult(j);
     setTimeout(() => ask('先改哪个？', true), 350);
