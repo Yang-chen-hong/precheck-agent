@@ -104,3 +104,29 @@ def test_reject_unknown_route():
 
 def test_report_404():
     assert client.get("/api/report/deadbeefdead").status_code == 404
+
+
+def test_delete_session():
+    """删历史：自己删得掉，删完列表里没有，重复删 404，别人的删不到。"""
+    body = _post((CASES / "healthy_submission.zip").read_bytes()).json()
+    sid = body["thread_id"]
+
+    listed = {s["session_id"] for s in client.get("/api/sessions", headers=AUTH).json()}
+    assert sid in listed
+
+    assert client.delete("/api/session/" + sid, headers=AUTH).status_code == 200
+
+    listed = {s["session_id"] for s in client.get("/api/sessions", headers=AUTH).json()}
+    assert sid not in listed
+    assert client.get("/api/session/" + sid + "/messages", headers=AUTH).status_code == 404
+
+    # 重复删：已经不在了
+    assert client.delete("/api/session/" + sid, headers=AUTH).status_code == 404
+
+    # 别人的账号：删不到
+    other = _register()
+    mine = _post((CASES / "healthy_submission.zip").read_bytes()).json()["thread_id"]
+    assert client.delete("/api/session/" + mine, headers=other).status_code == 404
+    listed = {s["session_id"] for s in client.get("/api/sessions", headers=AUTH).json()}
+    assert mine in listed
+
