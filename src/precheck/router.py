@@ -39,7 +39,8 @@ def _index(findings: list[Finding]) -> dict[str, Finding]:
     return {f.rule_id: f for f in findings}
 
 
-def decide(findings: list[Finding], policy: str = "safe") -> Decision:
+def decide(findings: list[Finding], policy: str = "safe",
+           coverage: bool = True, missing: list[str] | None = None) -> Decision:
     if policy not in POLICIES:
         raise ValueError(f"未知路由策略 {policy!r}，可选 {POLICIES}")
 
@@ -66,13 +67,19 @@ def decide(findings: list[Finding], policy: str = "safe") -> Decision:
             semantic_applicable=False,
         )
 
-    # 3) fast：确定性全过就不上 LLM（可能漏 R07–R10）
+    # 3) fast：确定性全过 **且标题覆盖全部语义章节** 才跳过 LLM
     if policy == "fast" and not violated:
+        if coverage:
+            return Decision(
+                run_llm=False,
+                policy=policy,
+                reason="确定性全过，且标题已覆盖 4 类语义章节（fast 策略：信任标题，跳过 LLM）",
+                semantic_applicable=True,
+            )
         return Decision(
-            run_llm=False,
+            run_llm=True,
             policy=policy,
-            reason="确定性 19 条全部通过（fast 策略跳过语义层：省 token，但可能漏 R07–R10）",
-            semantic_applicable=True,
+            reason=f"确定性全过，但标题未覆盖 {missing or '部分语义章节'}，仍需 LLM 判语义",
         )
 
     if violated:

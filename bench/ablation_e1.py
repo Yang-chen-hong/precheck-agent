@@ -187,8 +187,9 @@ def _run_routed(case: str, policy: str) -> tuple[set[str], int, int]:
     engine = RuleEngine()
     with open_submission(CASES / f"{load_truth(case)['zip']}") as (root, _meta):
         findings = engine.run(root)
+        covered, missing = engine.semantic_coverage(root)
     det_pred = {f.rule_id for f in findings if f.violated}
-    if not decide(findings, policy).run_llm:
+    if not decide(findings, policy, coverage=covered, missing=missing).run_llm:
         return det_pred, 0, 0
     return run_hybrid(case)
 

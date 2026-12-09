@@ -125,6 +125,27 @@ def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
     return _extract(zip_path, Path(tempfile.mkdtemp(prefix="precheck-scan-")))
 
 
+def report_headings(root: Path) -> list[str]:
+    """提取包内所有 docx 的标题（跨报告合并；多报告场景的取舍见 docs/09）。"""
+    try:
+        from docx import Document
+    except ImportError:
+        return []
+    out: list[str] = []
+    for p in root.rglob("*.docx"):
+        if not p.is_file():
+            continue
+        try:
+            doc = Document(str(p))
+        except Exception:  # noqa: BLE001 - 坏 docx 跳过（R19 会单独报）
+            continue
+        for para in doc.paragraphs:
+            text = para.text.strip()
+            if text and para.style.name.startswith("Heading"):
+                out.append(text)
+    return out
+
+
 def detect_profile(root: Path) -> str:
     """按包内容判断提交类型。
 
@@ -462,6 +483,21 @@ class RuleEngine:
         profile = profile or self.profile
         override = ((self.profiles.get(profile) or {}).get("sections") or {}).get(rule_id)
         return override or self._by_id.get(rule_id, {}).get("section", "")
+
+    def semantic_coverage(self, root: Path, profile: str | None = None) -> tuple[bool, list[str]]:
+        """标题是否覆盖全部语义章节。
+
+        返回 (covered, missing_rule_ids)。fast 路由用它当闸门：
+        标题没覆盖全就说明"可能有章节藏在正文里"，这时不能跳过 LLM。
+        """
+        profile = profile or self.profile
+        headings = report_headings(root)
+        missing: list[str] = []
+        for rule in self.semantic_rules:
+            kws = [k.strip() for k in re.split(r"[|｜]", self.section_for(rule["id"], profile)) if k.strip()]
+            if not headings or not any(k in h for h in headings for k in kws):
+                missing.append(rule["id"])
+        return (not missing), missing
 
     def _allowed(self, profile: str) -> set[str] | None:
         """该画像允许跑的规则集合；None 表示全量。"""

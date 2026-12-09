@@ -195,3 +195,28 @@ def test_跨专业三份命中与真值一致():
         with open_submission(CASES / case) as (root, _meta):
             bad = {f.rule_id for f in engine.run(root) if f.violated}
         assert bad == expect, f"{case}: {bad} != {expect}"
+
+
+def test_fast路由_标题覆盖才跳过():
+    """确定性全过、但标题没覆盖全部语义章节时，fast 必须继续叫 LLM。"""
+    from precheck.router import decide
+    from precheck.rules.engine import Finding
+
+    ok = [Finding("R19", "critical", "报告可打开", "passed")]
+    d = decide(ok, "fast", coverage=False, missing=["R08", "R09"])
+    assert d.run_llm is True
+    assert "R08" in d.reason
+
+    d2 = decide(ok, "fast", coverage=True)
+    assert d2.run_llm is False
+
+
+def test_语义覆盖度_无标题为假(tmp_path):
+    from precheck.rules.engine import RuleEngine
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "a.txt").write_text("x", encoding="utf-8")
+    covered, missing = RuleEngine().semantic_coverage(pkg)
+    assert covered is False
+    assert len(missing) == 4

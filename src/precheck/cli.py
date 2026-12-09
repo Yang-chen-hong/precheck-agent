@@ -100,6 +100,15 @@ def _collect_findings(zip_path: Path) -> tuple[list[Finding], SubmissionMeta, in
         return engine.run(root), meta, len(engine.semantic_rules)
 
 
+def _semantic_coverage(zip_path: Path) -> tuple[bool, list[str]]:
+    """算标题对语义章节的覆盖度（给 fast 路由当闸门）。"""
+    from .rules.engine import RuleEngine, open_submission
+
+    engine = RuleEngine()
+    with open_submission(zip_path) as (root, _meta):
+        return engine.semantic_coverage(root)
+
+
 def _collect_verdicts(toolbox: Any) -> list[dict]:
     """取 Agent 登记过的语义判定；local 读内存，mcp 走工具调用。"""
     if hasattr(toolbox, "get_semantic_verdicts"):
@@ -162,7 +171,8 @@ def check(
     # 便宜的先跑：确定性规则零成本，先据此决定要不要上 LLM
     findings, meta, sem_total = _collect_findings(zip_path)
     if route != "off":
-        decision = decide(findings, route)
+        covered, missing = _semantic_coverage(zip_path)
+        decision = decide(findings, route, coverage=covered, missing=missing)
         if not decision.run_llm:
             merged = report or (Path("reports") / f"{zip_path.stem}-report.md")
             write_report(
