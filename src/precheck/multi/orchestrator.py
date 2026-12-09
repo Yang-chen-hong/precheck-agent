@@ -60,12 +60,13 @@ class Orchestrator:
         findings 是编排器外部已经跑好的确定性结果（CLI 路由阶段算的），
         这里只负责语义层，不重复跑确定性规则。
         """
-        from ..rules.engine import open_submission
+        from ..rules.engine import detect_profile, open_submission
 
         engine = RuleEngine()
         sem_rules = engine.semantic_rules
 
         with open_submission(zip_path) as (root, _meta):
+            profile = detect_profile(root)
             bb = Blackboard(root=root, findings=findings)
             report_files = self._find_reports(root)
             headings = self._all_headings(root)
@@ -79,7 +80,7 @@ class Orchestrator:
                 bb.post_task(TaskPackage(
                     rule_id=r["id"],
                     desc=r["desc"],
-                    section=r.get("section", ""),
+                    section=engine.section_for(r["id"], profile),
                     report_files=report_files,
                     evidence=evidence,
                 ))
@@ -101,7 +102,7 @@ class Orchestrator:
             for r in sem_rules:
                 rid = r["id"]
                 llm_result = bb.get_result(rid)
-                det = self._heading_check(root, r.get("section", ""))
+                det = self._heading_check(root, engine.section_for(r["id"], profile))
 
                 verdict, note = self._resolve(rid, r["desc"], llm_result, det)
                 if note:

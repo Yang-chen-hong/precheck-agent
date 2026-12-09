@@ -457,6 +457,12 @@ class RuleEngine:
     def semantic_rules(self) -> list[dict]:
         return [r for r in self.rules if r["check_type"] == "semantic"]
 
+    def section_for(self, rule_id: str, profile: str | None = None) -> str:
+        """取该规则在指定提交类型下的章节关键词（code 用自带词表，paper 用画像词表）。"""
+        profile = profile or self.profile
+        override = ((self.profiles.get(profile) or {}).get("sections") or {}).get(rule_id)
+        return override or self._by_id.get(rule_id, {}).get("section", "")
+
     def _allowed(self, profile: str) -> set[str] | None:
         """该画像允许跑的规则集合；None 表示全量。"""
         only = (self.profiles.get(profile) or {}).get("only")
