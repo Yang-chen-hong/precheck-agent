@@ -16,14 +16,20 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from pydantic import BaseModel
 
 from . import __version__
+from .chat import answer as chat_answer
+from .chat import build_session
 from .pipeline import findings_to_dict, scan_zip, stats_of
 from .report import render_markdown
 from .router import decide
 
 app = FastAPI(title="Precheck Agent", version=__version__)
 REPORT_DIR = Path("reports")
+
+# 会话：一次检查一份，供追问使用。进程内存储，重启即清空（够用且无依赖）。
+SESSIONS: dict[str, dict] = {}
 
 
 # ---------- 端点 ----------
@@ -94,6 +100,16 @@ def api_check(
         REPORT_DIR.mkdir(exist_ok=True)
         (REPORT_DIR / f"{rid}.md").write_text(markdown, encoding="utf-8")
 
+        # 建会话：后续追问都基于这一份结果，避免重复解包
+        stats = stats_of(findings)
+        items = findings_to_dict(findings)
+        session_id = uuid.uuid4().hex[:12]
+        SESSIONS[session_id] = build_session(
+            items, stats, ran_llm,
+            zip_name=file.filename or "submission.zip",
+            route_note=note,
+        )
+
     return {
         "report_id": rid,
         "report_url": f"/api/report/{rid}",
@@ -101,9 +117,24 @@ def api_check(
         "route": route,
         "route_note": note,
         "ran_llm": ran_llm,
-        "stats": stats_of(findings),
-        "findings": findings_to_dict(findings),
+        "session_id": session_id,
+        "stats": stats,
+        "findings": items,
     }
+
+
+class ChatIn(BaseModel):
+    session_id: str
+    question: str
+
+
+@app.post("/api/chat")
+def api_chat(payload: ChatIn) -> dict:
+    """对本次检查结果追问。规则类问题走检索，开放问题走模型（失败自动降级）。"""
+    session = SESSIONS.get(payload.session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话已过期，请重新上传提交包")
+    return chat_answer(session, payload.question)
 
 
 @app.get("/api/report/{report_id}", response_class=PlainTextResponse)
@@ -140,437 +171,506 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>提交包预检 · 交之前先自己查一遍</title>
+<title>预检助手 · 交之前先聊一遍</title>
 <style>
   :root{
     --bg:#0B0F14; --panel:#141B24; --panel2:#1B232E; --line:#26303D;
     --fg:#F2F5F8; --dim:#8A96A3; --dim2:#5F6B7A;
     --red:#FF5C5C; --amber:#FFB020; --blue:#4CC9F0; --green:#3DDC97;
-    --r:14px;
   }
   *{box-sizing:border-box}
   html,body{height:100%}
   body{
-    margin:0; color:var(--fg);
+    margin:0; color:var(--fg); display:flex; flex-direction:column;
     background:
-      radial-gradient(1000px 460px at 50% -140px, rgba(255,176,32,.11), transparent 72%),
-      radial-gradient(700px 320px at 88% 4%, rgba(76,201,240,.07), transparent 70%),
+      radial-gradient(900px 420px at 50% -160px, rgba(255,176,32,.10), transparent 70%),
       var(--bg);
     font:15px/1.65 "Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
     -webkit-font-smoothing:antialiased;
   }
-  .wrap{max-width:900px;margin:0 auto;padding:56px 22px 90px}
+  body.over{outline:2px dashed var(--amber);outline-offset:-10px}
 
-  /* ---------- 顶部 ---------- */
-  .kicker{
-    display:inline-block;font-size:12px;letter-spacing:.14em;color:var(--amber);
-    text-transform:uppercase;margin-bottom:14px;font-weight:600;
+  /* ---------- 顶栏 ---------- */
+  .top{
+    flex:none;padding:18px 24px 14px;border-bottom:1px solid var(--line);
+    display:flex;align-items:center;gap:12px;background:rgba(11,15,20,.72);
+    backdrop-filter:blur(8px);position:sticky;top:0;z-index:5;
   }
-  h1{font-size:34px;line-height:1.25;margin:0 0 12px;letter-spacing:.5px;font-weight:700}
-  .lead{margin:0;color:var(--dim);font-size:15.5px;max-width:640px}
-  .lead b{color:var(--fg);font-weight:600}
+  .logo{
+    width:34px;height:34px;border-radius:10px;display:grid;place-items:center;
+    background:linear-gradient(180deg,#FFC24D,#FFA80A);color:#0B0F14;font-weight:800;font-size:17px;
+  }
+  .top h1{margin:0;font-size:16px;font-weight:700;letter-spacing:.3px}
+  .top .sub{color:var(--dim2);font-size:12.5px;margin-top:1px}
+  .top .spacer{flex:1}
+  .report-link{
+    color:var(--dim);font-size:12.5px;text-decoration:none;border:1px solid var(--line);
+    padding:6px 12px;border-radius:8px;transition:.15s;display:none;
+  }
+  .report-link:hover{color:var(--fg);border-color:#3a4757}
+  .report-link.on{display:inline-block}
 
-  /* ---------- 上传区 ---------- */
-  .drop{
-    display:block;margin-top:32px;padding:38px 24px;text-align:center;cursor:pointer;
-    background:linear-gradient(180deg,rgba(255,255,255,.022),rgba(255,255,255,0)) ,var(--panel);
-    border:1.5px dashed var(--line);border-radius:var(--r);
-    transition:border-color .18s, background .18s, transform .18s;
+  /* ---------- 对话区 ---------- */
+  .chat{
+    flex:1;overflow-y:auto;padding:26px 24px 10px;
   }
-  .drop:hover{border-color:#3a4757;background:var(--panel2)}
-  .drop.over{border-color:var(--amber);background:rgba(255,176,32,.07);transform:translateY(-1px)}
-  .drop-ico{
-    width:46px;height:46px;margin:0 auto 14px;border-radius:50%;
-    display:grid;place-items:center;font-size:20px;color:var(--amber);
-    background:rgba(255,176,32,.12);border:1px solid rgba(255,176,32,.25);
-  }
-  .drop-t{font-size:16px;font-weight:600}
-  .drop-t .link{color:var(--amber);text-decoration:underline;text-underline-offset:3px}
-  .drop-s{color:var(--dim2);font-size:12.5px;margin-top:6px}
-  .drop-file{
-    display:none;margin-top:14px;font-size:13.5px;color:var(--green);font-weight:600;
-    word-break:break-all;
-  }
-  .drop.has .drop-file{display:block}
-  .drop.has .drop-ico{color:var(--green);background:rgba(61,220,151,.12);border-color:rgba(61,220,151,.3)}
+  .inner{max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
 
-  /* ---------- 按钮 / 高级 ---------- */
-  .actions{display:flex;align-items:center;gap:14px;margin-top:18px;flex-wrap:wrap}
-  .btn{
-    appearance:none;border:0;border-radius:10px;padding:13px 30px;font-size:15px;font-weight:700;
-    color:#0B0F14;background:linear-gradient(180deg,#FFC24D,#FFA80A);cursor:pointer;
-    letter-spacing:.03em;box-shadow:0 6px 18px rgba(255,176,32,.22);
-    transition:filter .16s, transform .16s;
+  .row{display:flex;gap:12px;align-items:flex-start}
+  .row.me{flex-direction:row-reverse}
+  .avatar{
+    width:30px;height:30px;border-radius:9px;flex:none;display:grid;place-items:center;
+    font-size:13px;font-weight:700;background:var(--panel2);border:1px solid var(--line);color:var(--dim);
   }
-  .btn:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px)}
-  .btn:disabled{opacity:.55;cursor:default;box-shadow:none}
-  details.adv{color:var(--dim);font-size:13.5px}
-  details.adv summary{cursor:pointer;user-select:none;list-style:none;color:var(--dim2)}
-  details.adv summary::-webkit-details-marker{display:none}
-  details.adv summary:before{content:"＋ ";color:var(--dim2)}
-  details.adv[open] summary:before{content:"－ ";}
-  details.adv[open] summary{color:var(--dim)}
-  .adv-body{
-    margin-top:12px;padding:16px 18px;background:var(--panel);border:1px solid var(--line);
-    border-radius:12px;display:grid;gap:14px;
+  .row.me .avatar{background:rgba(255,176,32,.14);border-color:rgba(255,176,32,.3);color:var(--amber)}
+  .body{min-width:0;max-width:100%}
+  .body.wide{flex:1}
+  .bubble{
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:14px 16px;font-size:14.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;
   }
-  .adv-row{display:flex;gap:10px;align-items:flex-start}
-  .adv-row input[type=checkbox]{margin-top:4px;accent-color:var(--amber);width:16px;height:16px}
-  .adv-row label{color:var(--fg);font-size:13.5px;cursor:pointer}
-  .adv-row .hint{display:block;color:var(--dim2);font-size:12px;margin-top:2px}
-  select{
-    background:var(--panel2);color:var(--fg);border:1px solid var(--line);
-    border-radius:8px;padding:9px 12px;font-size:13.5px;font-family:inherit;width:100%;
+  .row.me .bubble{
+    background:linear-gradient(180deg,#FFC24D,#FFAC14);color:#0B0F14;
+    border:0;font-weight:600;border-bottom-right-radius:5px;
   }
+  .bubble code.inline{
+    font-family:ui-monospace,Consolas,monospace;font-size:13px;
+    background:#0A0F15;border:1px solid var(--line);border-radius:5px;padding:1px 6px;
+  }
+  .codeblock{
+    margin:10px 0 0;background:#080C11;border:1px solid var(--line);border-radius:10px;
+    padding:12px 14px;overflow:auto;font-family:ui-monospace,Consolas,monospace;
+    font-size:12.5px;line-height:1.65;color:#C3D0DE;position:relative;white-space:pre;
+  }
+  .copy{
+    position:absolute;top:8px;right:8px;background:#1B232E;color:var(--dim);
+    border:1px solid var(--line);border-radius:6px;font-size:11px;padding:3px 8px;
+    cursor:pointer;font-family:inherit;
+  }
+  .copy:hover{color:var(--fg)}
+  .src{font-size:11px;color:var(--dim2);margin-top:6px}
 
-  /* ---------- 加载 ---------- */
-  .loading{display:none;margin-top:26px;color:var(--dim);font-size:14px}
-  .loading.on{display:block}
-  .bar{height:3px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:10px}
-  .bar i{
-    display:block;height:100%;width:38%;border-radius:99px;
-    background:linear-gradient(90deg,transparent,var(--amber),transparent);
-    animation:sweep 1.1s infinite ease-in-out;
-  }
-  @keyframes sweep{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
-
-  /* ---------- 结论横幅 ---------- */
+  /* ---------- 结果卡 ---------- */
   .verdict{
-    margin-top:34px;padding:22px 24px;border-radius:var(--r);border:1px solid var(--line);
-    display:flex;gap:18px;align-items:center;background:var(--panel);
+    display:flex;gap:14px;align-items:center;padding:16px 18px;border-radius:12px;
+    border:1px solid var(--line);background:var(--panel2);margin-top:2px;
   }
-  .verdict .vic{font-size:30px;line-height:1;flex:none}
-  .verdict h2{margin:0 0 3px;font-size:19px;font-weight:700;letter-spacing:.4px}
-  .verdict p{margin:0;color:var(--dim);font-size:13.5px}
-  .verdict.bad{border-color:rgba(255,92,92,.38);background:linear-gradient(180deg,rgba(255,92,92,.09),var(--panel))}
+  .verdict .vic{font-size:24px;line-height:1;flex:none}
+  .verdict h2{margin:0 0 2px;font-size:16.5px;font-weight:700}
+  .verdict p{margin:0;color:var(--dim);font-size:12.5px}
+  .verdict.bad{border-color:rgba(255,92,92,.38);background:rgba(255,92,92,.08)}
   .verdict.bad h2{color:var(--red)}
-  .verdict.mid{border-color:rgba(255,176,32,.38);background:linear-gradient(180deg,rgba(255,176,32,.09),var(--panel))}
+  .verdict.mid{border-color:rgba(255,176,32,.38);background:rgba(255,176,32,.08)}
   .verdict.mid h2{color:var(--amber)}
-  .verdict.good{border-color:rgba(61,220,151,.35);background:linear-gradient(180deg,rgba(61,220,151,.08),var(--panel))}
+  .verdict.good{border-color:rgba(61,220,151,.35);background:rgba(61,220,151,.07)}
   .verdict.good h2{color:var(--green)}
 
-  /* ---------- 数字卡 ---------- */
-  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
   .card{
-    padding:16px 18px;border-radius:12px;background:var(--panel);
+    padding:12px 14px;border-radius:10px;background:var(--panel);
     border:1px solid var(--line);border-left:3px solid var(--line);
   }
   .card.c1{border-left-color:var(--red)}
   .card.c2{border-left-color:var(--amber)}
   .card.c3{border-left-color:var(--blue)}
-  .card .n{font-size:28px;font-weight:800;line-height:1.1}
-  .card.c1 .n{color:var(--red)}
-  .card.c2 .n{color:var(--amber)}
-  .card.c3 .n{color:var(--blue)}
-  .card .l{font-size:13px;color:var(--dim);margin-top:4px}
-  .card .h{font-size:11.5px;color:var(--dim2);margin-top:2px}
+  .card .n{font-size:24px;font-weight:800;line-height:1.1}
+  .card.c1 .n{color:var(--red)} .card.c2 .n{color:var(--amber)} .card.c3 .n{color:var(--blue)}
+  .card .l{font-size:12px;color:var(--dim);margin-top:2px}
 
-  .summary{margin-top:14px;color:var(--dim);font-size:13px}
-
-  /* ---------- 问题卡片 ---------- */
-  .issues{margin-top:30px;display:grid;gap:12px}
-  .sec-t{font-size:13px;letter-spacing:.1em;color:var(--dim2);text-transform:uppercase;font-weight:700}
+  .issues{display:grid;gap:10px;margin-top:12px}
   .issue{
-    padding:18px 20px;border-radius:12px;background:var(--panel);
+    padding:14px 16px;border-radius:10px;background:var(--panel);
     border:1px solid var(--line);border-left:3px solid var(--line);
   }
   .issue.critical{border-left-color:var(--red)}
   .issue.warning{border-left-color:var(--amber)}
   .issue.suggestion{border-left-color:var(--blue)}
-  .issue-top{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
-  .badge{
-    font-size:11.5px;font-weight:700;padding:3px 10px;border-radius:99px;letter-spacing:.05em;
-  }
+  .issue-top{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+  .badge{font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px}
   .badge.critical{background:rgba(255,92,92,.15);color:var(--red)}
   .badge.warning{background:rgba(255,176,32,.15);color:var(--amber)}
   .badge.suggestion{background:rgba(76,201,240,.15);color:var(--blue)}
-  .rid{font-size:11.5px;color:var(--dim2);font-family:ui-monospace,Consolas,monospace}
-  .issue-title{font-size:15.5px;font-weight:600;line-height:1.5}
-  .kv{margin-top:10px;font-size:13.5px;color:var(--dim);display:grid;gap:5px}
+  .rid{font-size:11px;color:var(--dim2);font-family:ui-monospace,Consolas,monospace}
+  .issue-title{font-size:14.5px;font-weight:600;line-height:1.55}
+  .kv{margin-top:8px;font-size:13px;color:var(--dim)}
   .kv b{color:var(--fg);font-weight:600}
   .kv code{
-    font-family:ui-monospace,Consolas,monospace;font-size:12.5px;color:#C9D4E2;
-    background:#0D131A;border:1px solid var(--line);border-radius:5px;
-    padding:1px 6px;word-break:break-all;
+    font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#C9D4E2;
+    background:#0D131A;border:1px solid var(--line);border-radius:5px;padding:1px 5px;word-break:break-all;
   }
-  .fix{margin-top:10px;padding:10px 12px;border-radius:8px;background:rgba(61,220,151,.06);
-       border:1px solid rgba(61,220,151,.16);font-size:13px;color:#BFE9D6}
-  .fix b{color:var(--green)}
+  .summary{color:var(--dim2);font-size:12px;margin-top:10px}
 
-  /* ---------- 提示 ---------- */
-  .tip{
-    margin-top:12px;padding:14px 16px;border-radius:10px;font-size:13.5px;
-    background:rgba(76,201,240,.06);border:1px solid rgba(76,201,240,.18);color:#BFE4F2;
+  /* ---------- 快捷问题 ---------- */
+  /* ---------- 空状态 ---------- */
+  .empty{
+    margin-top:6px;padding:42px 20px;text-align:center;border:1.5px dashed var(--line);
+    border-radius:16px;color:var(--dim2);transition:border-color .18s,background .18s;
   }
-  .tip b{color:var(--blue)}
-
-  /* ---------- 完整报告 ---------- */
-  details.raw{margin-top:26px;color:var(--dim);font-size:13px}
-  details.raw summary{cursor:pointer;color:var(--dim2)}
-  pre{
-    margin-top:12px;background:#080C11;border:1px solid var(--line);border-radius:10px;
-    padding:16px;overflow:auto;max-height:440px;font-size:12px;line-height:1.7;
-    font-family:ui-monospace,Consolas,monospace;color:#B9C6D6;
+  .empty .eico{
+    width:44px;height:44px;margin:0 auto 12px;border-radius:50%;display:grid;place-items:center;
+    font-size:19px;color:var(--amber);background:rgba(255,176,32,.11);
+    border:1px solid rgba(255,176,32,.24);
   }
+  .empty .et{font-size:14.5px;color:var(--dim)}
+  .empty .es{font-size:12px;margin-top:6px;color:var(--dim2)}
+  body.over .empty{border-color:var(--amber);background:rgba(255,176,32,.06)}
 
-  .foot{margin-top:44px;text-align:center;color:var(--dim2);font-size:12px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .chip{
+    background:transparent;border:1px solid var(--line);color:var(--dim);
+    padding:6px 13px;border-radius:99px;font-size:12.5px;cursor:pointer;
+    font-family:inherit;transition:.15s;
+  }
+  .chip:hover{border-color:var(--amber);color:var(--amber);background:rgba(255,176,32,.06)}
 
-  @media(max-width:620px){
-    .wrap{padding:36px 16px 70px}
-    h1{font-size:26px}
-    .cards{grid-template-columns:1fr}
-    .verdict{padding:18px}
+  /* ---------- 输入区 ---------- */
+  .composer{
+    flex:none;border-top:1px solid var(--line);background:rgba(11,15,20,.9);
+    backdrop-filter:blur(8px);padding:12px 24px 16px;
+  }
+  .composer .inner{max-width:820px;margin:0 auto}
+  .inputbar{
+    display:flex;align-items:flex-end;gap:8px;background:var(--panel);
+    border:1px solid var(--line);border-radius:14px;padding:8px 8px 8px 10px;
+    transition:border-color .15s;
+  }
+  .inputbar:focus-within{border-color:#3c4a5a}
+  #msg{
+    flex:1;background:transparent;border:0;outline:none;resize:none;color:var(--fg);
+    font:15px/1.5 inherit;max-height:120px;padding:8px 4px;
+  }
+  #msg::placeholder{color:var(--dim2)}
+  .ibtn{
+    border:0;background:transparent;color:var(--dim);cursor:pointer;font-size:17px;
+    width:34px;height:34px;border-radius:9px;display:grid;place-items:center;flex:none;
+  }
+  .ibtn:hover{background:var(--panel2);color:var(--fg)}
+  .send{
+    border:0;background:linear-gradient(180deg,#FFC24D,#FFA80A);color:#0B0F14;
+    font-weight:700;font-size:13.5px;padding:9px 18px;border-radius:9px;cursor:pointer;flex:none;
+  }
+  .send:disabled{opacity:.5;cursor:default}
+  .meta-row{
+    display:flex;align-items:center;gap:14px;margin-top:8px;font-size:11.5px;color:var(--dim2);
+  }
+  .meta-row label{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .meta-row input{accent-color:var(--amber);width:13px;height:13px}
+  .meta-row .fname{color:var(--green);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* ---------- 输入中 ---------- */
+  .dots{display:inline-flex;gap:4px;align-items:center;height:18px}
+  .dots i{
+    width:5px;height:5px;border-radius:50%;background:var(--dim);display:block;
+    animation:blink 1.2s infinite;
+  }
+  .dots i:nth-child(2){animation-delay:.18s}
+  .dots i:nth-child(3){animation-delay:.36s}
+  @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
+
+  @media(max-width:640px){
+    .top{padding:14px 16px 12px}
+    .chat{padding:18px 14px 6px}
+    .composer{padding:10px 14px 14px}
+    .cards{grid-template-columns:1fr 1fr}
   }
 </style>
 </head>
 <body>
-<div class="wrap">
 
-  <div class="kicker">课程设计提交包</div>
-  <h1>交之前，先自己检查一遍</h1>
-  <p class="lead">把提交包拖进来，<b>2 秒</b>告诉你哪几条不符合老师的要求、问题出在哪个文件，以及怎么改。</p>
-
-  <label class="drop" id="drop">
-    <input type="file" id="file" accept=".zip" hidden>
-    <div class="drop-ico">↑</div>
-    <div class="drop-t">把 zip 拖到这里，或 <span class="link">点击选择文件</span></div>
-    <div class="drop-s">只支持 .zip · 文件在本机解析，不会上传保存</div>
-    <div class="drop-file" id="fname"></div>
-  </label>
-
-  <div class="actions">
-    <button id="go" class="btn" type="button">开始检查</button>
-    <details class="adv">
-      <summary>高级设置</summary>
-      <div class="adv-body">
-        <div class="adv-row">
-          <input type="checkbox" id="deep">
-          <label for="deep">同时做「深入检查」
-            <span class="hint">用 AI 读报告正文，判断有没有写实验目的、原理、过程、结果。约 7 秒。</span>
-          </label>
-        </div>
-        <div>
-          <select id="route">
-            <option value="fast">省时间模式（基础检查全过时，跳过 AI）—— 推荐</option>
-            <option value="safe">省时间模式（没有报告文件时，跳过 AI）</option>
-            <option value="off">每次都完整检查，不做任何跳过</option>
-          </select>
-        </div>
-      </div>
-    </details>
+<div class="top">
+  <div class="logo">检</div>
+  <div>
+    <h1>提交包预检助手</h1>
+    <div class="sub">上传后可以继续追问，不用自己读报告</div>
   </div>
-
-  <div class="loading" id="loading">
-    <span>正在检查，请稍等…</span>
-    <div class="bar"><i></i></div>
-  </div>
-
-  <section id="out" hidden>
-    <div class="verdict" id="verdict"></div>
-    <div class="cards" id="cards"></div>
-    <div class="summary" id="summary"></div>
-    <div class="issues" id="issues"></div>
-    <div id="tipbox"></div>
-    <details class="raw">
-      <summary>查看完整检查报告（Markdown）</summary>
-      <pre id="raw"></pre>
-    </details>
-  </section>
-
-  <div class="foot">提交包预检 Agent v__VER__ · 23 条规则（19 条基础检查 + 4 条深入检查）</div>
+  <div class="spacer"></div>
+  <a class="report-link" id="reportLink" href="#" target="_blank">完整报告</a>
 </div>
+
+<main class="chat" id="chat">
+  <div class="inner" id="inner"></div>
+</main>
+
+<footer class="composer">
+  <div class="inner">
+    <div class="inputbar">
+      <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
+      <input type="file" id="file" accept=".zip" hidden>
+      <textarea id="msg" rows="1" placeholder="问我：先改哪个？R02 是什么意思？README 怎么写？"></textarea>
+      <button class="send" id="send">发送</button>
+    </div>
+    <div class="meta-row">
+      <label><input type="checkbox" id="deep"> 深入检查（让 AI 读报告正文，约 7 秒）</label>
+      <span class="fname" id="fname"></span>
+    </div>
+  </div>
+</footer>
 
 <script>
 const $ = (id) => document.getElementById(id);
+const inner = $('inner');
+let SESSION = null;
+
 const SEV = {
-  critical:   {label:'必须改', cls:'critical'},
-  warning:    {label:'需要改', cls:'warning'},
-  suggestion: {label:'可选',   cls:'suggestion'}
+  critical:  {label:'必须改', cls:'critical'},
+  warning:   {label:'需要改', cls:'warning'},
+  suggestion:{label:'可选',   cls:'suggestion'}
 };
-const ADVICE = {
-  critical:   '这条不改，老师很可能会直接退回。改完重新检查一次。',
-  warning:    '这条会扣分，建议改掉。',
-  suggestion: '这条属于锦上添花，时间紧可以先跳过。'
+const SEMDESC = {
+  R07:'报告写了「实验目的」（为什么做这个实验）',
+  R08:'报告写了「实验原理」（依据什么原理）',
+  R09:'报告写了「实现过程」（具体怎么做的）',
+  R10:'报告做了「结果分析」（得出了什么结论）'
 };
 
 function esc(s){
   return String(s == null ? '' : s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
-
-/* ---------- 拖拽 ---------- */
-const drop = $('drop');
-['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => {
-  e.preventDefault(); drop.classList.add('over');
-}));
-['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => {
-  e.preventDefault(); drop.classList.remove('over');
-}));
-drop.addEventListener('drop', e => {
-  const f = e.dataTransfer.files[0];
-  if (f) { $('file').files = e.dataTransfer.files; pick(); }
-});
-$('file').addEventListener('change', pick);
-function pick(){
-  const f = $('file').files[0];
-  if (!f) return;
-  $('fname').textContent = '已选择：' + f.name;
-  drop.classList.add('has');
+function fmt(t){
+  return esc(t).replace(/\\n/g,'<br>');
 }
 
-/* ---------- 提交 ---------- */
-$('go').addEventListener('click', async () => {
-  const file = $('file').files[0];
-  if (!file) {
-    $('loading').classList.add('on');
-    $('loading').querySelector('span').textContent = '请先选择一个 .zip 提交包';
-    setTimeout(() => $('loading').classList.remove('on'), 2200);
-    return;
+/* ---------- 消息 ---------- */
+function addRow(role, html, wide){
+  const row = document.createElement('div');
+  row.className = 'row' + (role === 'me' ? ' me' : '');
+  row.innerHTML =
+    '<div class="avatar">' + (role === 'me' ? '我' : '检') + '</div>' +
+    '<div class="body' + (wide ? ' wide' : '') + '">' + html + '</div>';
+  inner.appendChild(row);
+  scrollBottom();
+  return row;
+}
+function scrollBottom(){
+  const c = $('chat');
+  requestAnimationFrame(() => { c.scrollTop = c.scrollHeight; });
+}
+function say(html, wide){ return addRow('bot', html, wide); }
+function me(html){ return addRow('me', html); }
+
+function textBubble(text, opts){
+  opts = opts || {};
+  let h = '<div class="bubble">' + fmt(text);
+  if (opts.code) h += codeBlock(opts.code);
+  h += '</div>';
+  if (opts.source && opts.source !== '检索') {
+    h += '<div class="src">由模型生成 · 仅供参考</div>';
   }
-  $('go').disabled = true;
-  $('out').hidden = true;
-  $('loading').querySelector('span').textContent = '正在检查，请稍等…';
-  $('loading').classList.add('on');
+  if (opts.chips && opts.chips.length) h += chipRow(opts.chips);
+  return h;
+}
+function codeBlock(code){
+  const id = 'c' + Math.random().toString(36).slice(2,8);
+  setTimeout(() => {
+    const b = document.getElementById(id);
+    if (b) b.addEventListener('click', () => {
+      navigator.clipboard.writeText(code).then(() => {
+        b.textContent = '已复制'; setTimeout(() => b.textContent = '复制', 1400);
+      });
+    });
+  }, 0);
+  return '<div class="codeblock">' + esc(code) + '<button class="copy" id="' + id + '">复制</button></div>';
+}
+function chipRow(list){
+  const id = 'g' + Math.random().toString(36).slice(2,8);
+  setTimeout(() => {
+    const g = document.getElementById(id);
+    if (!g) return;
+    g.querySelectorAll('.chip').forEach(b => {
+      b.addEventListener('click', () => ask(b.textContent));
+    });
+  }, 0);
+  return '<div class="chips" id="' + id + '">' +
+    list.map(t => '<button class="chip">' + esc(t) + '</button>').join('') + '</div>';
+}
+
+/* ---------- 检查 ---------- */
+async function doCheck(file){
+  const e = $('empty');
+  if (e) e.remove();
+  $('fname').textContent = file.name;
+  me('<div class="bubble">📦 ' + esc(file.name) + '</div>');
+  const pending = say('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在检查…</div>');
 
   const fd = new FormData();
   fd.append('file', file);
-  fd.append('route', $('route').value);
+  fd.append('route', 'fast');
   fd.append('deep', $('deep').checked ? 'true' : 'false');
 
-  try {
+  try{
     const r = await fetch('/api/check', { method:'POST', body: fd });
     const j = await r.json();
-    if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
-    render(j);
-    fetch(j.report_url).then(x => x.text()).then(t => { $('raw').textContent = t; });
-  } catch (err) {
-    $('out').hidden = false;
-    $('verdict').className = 'verdict bad';
-    $('verdict').innerHTML =
-      '<div class="vic">!</div><div><h2>检查失败</h2><p>' + esc(err.message) + '</p></div>';
-    $('cards').innerHTML = ''; $('issues').innerHTML = ''; $('summary').textContent = '';
-    $('tipbox').innerHTML = '';
-  } finally {
-    $('go').disabled = false;
-    $('loading').classList.remove('on');
+    if(!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+    SESSION = j.session_id;
+    pending.remove();
+    renderResult(j);
+    $('reportLink').className = 'report-link on';
+    $('reportLink').href = j.report_url;
+    setTimeout(() => ask('先改哪个？', true), 350);
+  }catch(err){
+    pending.remove();
+    say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
   }
-});
+}
 
-/* ---------- 渲染 ---------- */
-function render(j){
+function renderResult(j){
   const s = j.stats;
-  const bad  = j.findings.filter(f => f.violated);
+  const bad = j.findings.filter(f => f.violated);
   const must = s.critical, warn = s.warning, sug = s.suggestion;
 
-  /* 结论横幅 */
   let cls, ic, h, p;
-  if (must > 0) {
+  if (must > 0){
     cls='bad'; ic='✕'; h='不建议直接提交';
-    p = '有 ' + must + ' 个必须改的问题，老师很可能会直接退回。下面每一条都写了问题在哪、怎么改。';
-  } else if (warn > 0) {
+    p='有 ' + must + ' 个必须改的问题，老师很可能会退回。';
+  } else if (warn > 0){
     cls='mid'; ic='!'; h='可以提交，但会扣分';
-    p = '没有致命问题，但有 ' + warn + ' 条需要改。改完再交更稳。';
-  } else if (sug > 0) {
+    p='没有致命问题，还有 ' + warn + ' 条需要改。';
+  } else if (sug > 0){
     cls='good'; ic='✓'; h='可以提交';
-    p = '没有会影响评分的问题，只剩 ' + sug + ' 条可选优化。';
+    p='只剩 ' + sug + ' 条可选建议。';
   } else {
-    cls='good'; ic='✓'; h='全部通过';
-    p = '这次检查没有发现问题，可以放心提交。';
-  }
-  $('verdict').className = 'verdict ' + cls;
-  $('verdict').innerHTML =
-    '<div class="vic">' + ic + '</div><div><h2>' + h + '</h2><p>' + esc(p) + '</p></div>';
-
-  /* 数字卡 */
-  $('cards').innerHTML =
-    card('c1', must, '必须改', '不改会被退回') +
-    card('c2', warn, '需要改', '影响分数') +
-    card('c3', sug,  '可选建议', '有余力再改');
-
-  function card(c, n, l, h2){
-    return '<div class="card ' + c + '"><div class="n">' + n + '</div>' +
-           '<div class="l">' + l + '</div><div class="h">' + h2 + '</div></div>';
+    cls='good'; ic='✓'; h='全部通过'; p='这次没有发现问题。';
   }
 
-  /* 汇总行 */
-  let sm;
-  if (j.ran_llm) {
-    sm = '共 23 条规则：通过 ' + s.passed + ' 条，未通过 ' + s.violated + ' 条';
-    if (s.skipped) sm += '，跳过 ' + s.skipped + ' 条';
-  } else {
-    sm = '共 23 条规则：本次检查了 ' + s.total + ' 条（通过 ' + s.passed +
-         '、未通过 ' + s.violated + '），另外 4 条需要勾选「深入检查」';
-  }
-  $('summary').textContent = sm;
+  let html = '<div class="verdict ' + cls + '"><div class="vic">' + ic + '</div>' +
+    '<div><h2>' + h + '</h2><p>' + esc(p) + '</p></div></div>';
 
-  /* 问题卡片 */
+  html += '<div class="cards">' +
+    card('c1', must, '必须改') + card('c2', warn, '需要改') + card('c3', sug, '可选建议') +
+    '</div>';
+
   const order = {critical:0, warning:1, suggestion:2};
   bad.sort((a,b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
-  if (!bad.length) {
-    $('issues').innerHTML = '';
-  } else {
-    $('issues').innerHTML = '<div class="sec-t">需要处理的问题</div>' +
-      bad.map(f => issue(f)).join('');
+  if (bad.length){
+    html += '<div class="issues">' + bad.map(issueHtml).join('') + '</div>';
   }
 
-  function issue(f){
-    const sev = SEV[f.severity] || {label:f.severity, cls:'suggestion'};
-    const ev = (f.evidence || '').trim();
-    const title = f.plain || f.desc;
-    const advice = f.fix || ADVICE[f.severity];
-    return '<div class="issue ' + sev.cls + '">' +
-      '<div class="issue-top"><span class="badge ' + sev.cls + '">' + sev.label + '</span>' +
-      '<span class="rid">' + esc(f.rule_id) + '</span></div>' +
-      '<div class="issue-title">' + esc(title) + '</div>' +
-      (ev ? '<div class="kv"><div><b>问题在哪：</b><code>' + esc(ev) + '</code></div></div>' : '') +
-      '<div class="fix"><b>怎么改：</b>' + esc(advice) + '</div>' +
-      '</div>';
-  }
+  let sm = '检查了 ' + s.total + ' 条规则，通过 ' + s.passed + '、未通过 ' + s.violated;
+  if (!j.ran_llm) sm += '；另有 4 条内容检查需要勾选「深入检查」';
+  html += '<div class="summary">' + esc(sm) + '</div>';
 
-  /* 深入检查（语义）结果 */
-  const SEMDESC = {
-    R07:'报告写了「实验目的」（为什么做这个实验）',
-    R08:'报告写了「实验原理」（依据什么原理）',
-    R09:'报告写了「实现过程」（具体怎么做的）',
-    R10:'报告做了「结果分析」（得出了什么结论）'
-  };
-  if (j.ran_llm && (j.verdicts || []).length) {
-    const sem = j.verdicts;
-    const fails = sem.filter(v => v.verdict === 'fail');
-    if (fails.length) {
-      $('issues').innerHTML +=
-        '<div class="sec-t" style="margin-top:8px">深入检查发现的问题（AI 读报告内容）</div>' +
-        fails.map(v => {
-          const d = SEMDESC[v.rule] || v.desc || '报告章节检查';
-          const ev = (v.evidence || '').trim();
-          const conf = (typeof v.confidence === 'number') ? Math.round(v.confidence * 100) : null;
-          return '<div class="issue critical">' +
-            '<div class="issue-top"><span class="badge critical">必须改</span>' +
-            '<span class="rid">' + esc(v.rule) +
-            (conf !== null ? ' · 置信度 ' + conf + '%' : '') + '</span></div>' +
-            '<div class="issue-title">' + esc(d) + '</div>' +
-            (ev ? '<div class="kv"><div><b>问题在哪：</b><code>' + esc(ev) + '</code></div></div>' : '') +
-            '<div class="fix"><b>怎么改：</b>在报告里补上这一节，写清你做了什么、为什么这样做、结果如何。</div>' +
-            '</div>';
-        }).join('');
+  html += chipRow(['先改哪个？','有哪些规则？','我能交了吗？']);
+
+  say('<div class="bubble" style="padding:14px 16px">' + html + '</div>', true);
+
+  if (j.verdicts && j.verdicts.length){
+    const fails = j.verdicts.filter(v => v.verdict === 'fail');
+    if (fails.length){
+      const items = fails.map(v => {
+        const d = SEMDESC[v.rule] || v.desc || '报告内容';
+        const ev = (v.evidence || '').trim();
+        return '<div class="issue critical"><div class="issue-top">' +
+          '<span class="badge critical">必须改</span><span class="rid">' + esc(v.rule) + '</span></div>' +
+          '<div class="issue-title">' + esc(d) + '</div>' +
+          (ev ? '<div class="kv"><b>问题在哪：</b><code>' + esc(ev) + '</code></div>' : '') +
+          '</div>';
+      }).join('');
+      say('<div class="bubble"><div style="margin-bottom:8px">深入检查还发现：</div>' +
+          '<div class="issues">' + items + '</div></div>');
     } else {
-      $('issues').innerHTML +=
-        '<div class="tip"><b>深入检查通过：</b>实验目的、原理、过程、结果四个部分都写到了。</div>';
+      say('<div class="bubble">深入检查通过：实验目的、原理、过程、结果四部分都写到了。</div>');
     }
   }
-
-  /* 深入检查提示 */
-  let tip = '';
-  if (!j.ran_llm) {
-    tip = '<div class="tip"><b>提示：</b>本次只做了基础检查（文件在不在、字数、代码语法）。' +
-          '「报告内容写得好不好」（实验目的 / 原理 / 过程 / 结果）还没有检查 —— ' +
-          '勾选高级设置里的「同时做深入检查」，可以再跑一次。</div>';
-  }
-  $('tipbox').innerHTML = tip;
-
-  $('out').hidden = false;
-  $('out').scrollIntoView({behavior:'smooth', block:'start'});
 }
+
+function card(c, n, l){
+  return '<div class="card ' + c + '"><div class="n">' + n + '</div><div class="l">' + l + '</div></div>';
+}
+function issueHtml(f){
+  const sev = SEV[f.severity] || {label:f.severity, cls:'suggestion'};
+  const ev = (f.evidence || '').trim();
+  const title = f.plain || f.desc;
+  return '<div class="issue ' + sev.cls + '">' +
+    '<div class="issue-top"><span class="badge ' + sev.cls + '">' + sev.label + '</span>' +
+    '<span class="rid">' + esc(f.rule_id) + '</span></div>' +
+    '<div class="issue-title">' + esc(title) + '</div>' +
+    (ev ? '<div class="kv"><b>问题在哪：</b><code>' + esc(ev) + '</code></div>' : '') +
+    '</div>';
+}
+
+/* ---------- 追问 ---------- */
+async function ask(q, silent){
+  if (!SESSION){
+    if (silent) return;
+    me('<div class="bubble">' + esc(q) + '</div>');
+    say(textBubble('先把提交包传上来（左下角 ＋），我检查完才能回答。',
+        {chips:['怎么上传？']}));
+    return;
+  }
+  if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
+  const pending = say('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span></div>');
+
+  try{
+    const r = await fetch('/api/chat', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({session_id: SESSION, question: q})
+    });
+    const j = await r.json();
+    pending.remove();
+    if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+    say('<div class="bubble">' + fmt(j.text) +
+        (j.code ? codeBlock(j.code) : '') + '</div>' +
+        (j.source && j.source !== '检索' ? '<div class="src">由模型生成 · 仅供参考</div>' : '') +
+        (j.chips && j.chips.length ? chipRow(j.chips) : ''));
+  }catch(err){
+    pending.remove();
+    say('<div class="bubble">没回答上来：' + esc(err.message) + '</div>');
+  }
+}
+
+/* ---------- 事件 ---------- */
+$('attach').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) doCheck(f);
+  e.target.value = '';
+});
+
+$('send').addEventListener('click', () => {
+  const v = $('msg').value.trim();
+  if (!v) return;
+  $('msg').value = '';
+  $('msg').style.height = 'auto';
+  ask(v);
+});
+$('msg').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); $('send').click(); }
+});
+$('msg').addEventListener('input', e => {
+  e.target.style.height = 'auto';
+  e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
+});
+
+/* 整页拖拽上传 */
+['dragenter','dragover'].forEach(ev => document.addEventListener(ev, e => {
+  e.preventDefault(); document.body.classList.add('over');
+}));
+['dragleave','drop'].forEach(ev => document.addEventListener(ev, e => {
+  e.preventDefault();
+  if (ev === 'drop' || e.target === document.documentElement) document.body.classList.remove('over');
+}));
+document.addEventListener('drop', e => {
+  const f = e.dataTransfer && e.dataTransfer.files[0];
+  if (f && f.name.toLowerCase().endsWith('.zip')) doCheck(f);
+});
+
+/* 首次问候 */
+say(textBubble(
+  '把提交包（.zip）拖进来，或者点左下角 ＋ 选文件。\\n' +
+  '我检查完会把问题逐条列出来，你还可以继续问我「这条为什么没过」「先改哪个」。',
+  {chips:['有哪些规则？','要检查哪些东西？']}
+));
+
+const emptyEl = document.createElement('div');
+emptyEl.className = 'empty';
+emptyEl.id = 'empty';
+emptyEl.innerHTML =
+  '<div class="eico">↓</div>' +
+  '<div class="et">把 .zip 提交包拖进来</div>' +
+  '<div class="es">也可以点左下角 ＋ 选择文件</div>';
+inner.appendChild(emptyEl);
 </script>
 </body>
 </html>
