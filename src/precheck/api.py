@@ -286,6 +286,17 @@ def api_sessions(user: str = Depends(current_user)) -> list[dict]:
     return out
 
 
+@app.delete("/api/session/{sid}")
+def api_delete_session(sid: str, user: str = Depends(current_user)) -> dict:
+    """删除一条历史对话。只删自己目录下的，别人的删不到。"""
+    path = _user_session_dir(user) / f"{sid}.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="会话不存在")
+    path.unlink()
+    SESSIONS.pop(sid, None)
+    return {"ok": True}
+
+
 @app.get("/api/session/{sid}/messages")
 def api_session_messages(sid: str, user: str = Depends(current_user)) -> dict:
     """取一条历史会话的完整聊天记录。"""
@@ -388,15 +399,23 @@ INDEX_HTML = """<!doctype html>
   .newbtn:hover{border-color:var(--amber);color:var(--amber);background:rgba(255,176,32,.06)}
   .convs{flex:1;overflow-y:auto;margin-top:14px;display:flex;flex-direction:column;gap:4px}
   .conv{
-    border:1px solid transparent;background:transparent;color:var(--dim);
+    position:relative;border:1px solid transparent;background:transparent;color:var(--dim);
     border-radius:9px;padding:9px 11px;cursor:pointer;text-align:left;font-family:inherit;
     transition:.15s;width:100%;
   }
   .conv:hover{background:var(--panel);color:var(--fg)}
   .conv.on{background:var(--panel2);border-color:var(--line);color:var(--fg)}
   .conv .ct{
-    font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:20px;
   }
+  .del{
+    position:absolute;top:7px;right:6px;width:20px;height:20px;border:0;border-radius:6px;
+    background:transparent;color:var(--dim2);font-size:15px;line-height:1;cursor:pointer;
+    font-family:inherit;display:grid;place-items:center;opacity:0;transition:.15s;
+  }
+  .conv:hover .del,.conv.on .del{opacity:1}
+  .del:hover{background:rgba(255,92,92,.16);color:var(--red)}
+  @media (hover:none){ .del{opacity:1} }
   .conv .cm{font-size:11px;color:var(--dim2);margin-top:3px;display:flex;align-items:center;gap:6px}
   .cb{font-size:10.5px;padding:0 6px;border-radius:99px;line-height:1.6}
   .cb.crit{background:rgba(255,92,92,.16);color:var(--red)}
@@ -807,11 +826,12 @@ function renderSide(){
       : (c.warn > 0 ? '<span class="cb warn">需改 ' + c.warn + '</span>'
                     : '<span class="cb ok">通过</span>');
     const n = c.checks || 1;
-    return '<button class="conv' + (cur && c.sid === cur.sid ? ' on' : '') +
-      '" data-id="' + c.sid + '">' +
+    return '<div class="conv' + (cur && c.sid === cur.sid ? ' on' : '') +
+      '" data-id="' + c.sid + '" role="button" tabindex="0">' +
       '<div class="ct">' + esc(c.zip || '未命名') + '</div>' +
       '<div class="cm">' + t + ' ' + badge +
-      (n > 1 ? ' <span class="cn">' + n + ' 次</span>' : '') + '</div></button>';
+      (n > 1 ? ' <span class="cn">' + n + ' 次</span>' : '') + '</div>' +
+      '<button class="del" data-del="' + c.sid + '" title="删除这条记录">×</button></div>';
   }).join('');
 }
 
@@ -995,9 +1015,34 @@ inner.addEventListener('click', e => {
 });
 
 $('convs').addEventListener('click', e => {
+  const del = e.target.closest('.del');
+  if (del){ delConv(del.dataset.del); return; }
   const b = e.target.closest('.conv');
   if (b) openConv(b.dataset.id);
 });
+$('convs').addEventListener('keydown', e => {
+  const b = e.target.closest('.conv');
+  if (b && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); openConv(b.dataset.id); }
+});
+
+async function delConv(sid){
+  const c = convs.find(x => x.sid === sid);
+  const name = (c && c.zip) || '这条记录';
+  if (!confirm('确定删除「' + name + '」吗？删除后无法恢复。')) return;
+  try{
+    const r = await api('/api/session/' + sid, { method:'DELETE' });
+    if (!r.ok){
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.detail || ('HTTP ' + r.status));
+    }
+  }catch(err){
+    alert('删除失败：' + err.message);
+    return;
+  }
+  convs = convs.filter(x => x.sid !== sid);
+  if (cur && cur.sid === sid){ cur = null; newChat(); return; }
+  renderSide(); updateHead();
+}
 
 $('newChat').addEventListener('click', () => {
   newChat();

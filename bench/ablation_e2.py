@@ -55,9 +55,19 @@ def score(pred: set[str], truth: set[str]) -> tuple[float | None, float | None]:
     return recall, precision
 
 
-def iter_cases(only: str | None) -> list[str]:
+def _is_code_case(case: str) -> bool:
+    """编程类案例 = 包里含 .py。跨专业包（法学/英语/数学）不进 E1/E2 分母。"""
+    import zipfile
+    with zipfile.ZipFile(CASES / load_truth(case)["zip"]) as zf:
+        return any(n.endswith(".py") for n in zf.namelist())
+
+
+def iter_cases(only: str | None, profile: str = "code") -> list[str]:
     names = sorted(p.stem.replace("-truth", "") for p in CASES.glob("*-truth.yaml"))
-    return [n for n in names if not only or n == only]
+    cases = [n for n in names if not only or n == only]
+    if profile == "code":
+        cases = [n for n in cases if _is_code_case(n)]
+    return cases
 
 
 def fmt(v: float | None) -> str:
@@ -209,12 +219,13 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="single,multi", help="逗号分隔：single,multi")
     ap.add_argument("--only", default=None, help="只跑某个 case")
+    ap.add_argument("--profile", default="code", help="code=只跑编程类（默认）/ all=全部")
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--mock", action="store_true", help="Mock 模式（不联网，免费跑通路验证）")
     args = ap.parse_args()
 
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
-    cases = iter_cases(args.only)
+    cases = iter_cases(args.only, args.profile)
 
     detail: list[dict] = []
     summary: list[dict] = []
