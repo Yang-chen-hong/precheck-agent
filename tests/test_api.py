@@ -4,6 +4,7 @@
 API 返回的违规集合 == pipeline.scan_zip 的违规集合。
 """
 from pathlib import Path
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,11 +16,23 @@ client = TestClient(app)
 CASES = Path(__file__).parent.parent / "bench" / "cases"
 
 
+def _register() -> dict:
+    """每次测试运行注册一个临时账号，拿到 Bearer token。"""
+    name = "t_" + uuid.uuid4().hex[:8]
+    r = client.post("/api/register", json={"username": name, "password": "test123456"})
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+AUTH = _register()
+
+
 def _post(zip_bytes: bytes, route: str = "fast", deep: str = "false"):
     return client.post(
         "/api/check",
         files={"file": ("submission.zip", zip_bytes, "application/zip")},
         data={"route": route, "deep": deep},
+        headers=AUTH,
     )
 
 
@@ -73,6 +86,7 @@ def test_reject_non_zip_suffix():
         "/api/check",
         files={"file": ("a.txt", b"x", "text/plain")},
         data={"route": "fast"},
+        headers=AUTH,
     )
     assert r.status_code == 400
 

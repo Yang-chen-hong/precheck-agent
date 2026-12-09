@@ -10,13 +10,16 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
+import secrets
 import tempfile
 import time
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
@@ -30,20 +33,59 @@ from .router import decide
 app = FastAPI(title="Precheck Agent", version=__version__)
 REPORT_DIR = Path("reports")
 SESSION_DIR = REPORT_DIR / "sessions"
+USER_DIR = Path("users")
 
-# 会话：一次检查一份，供追问使用。内存缓存 + 磁盘落盘，重启后历史会话仍可继续追问。
+# 登录态：token -> 用户名。进程内即可，重启后重新登录。
+TOKENS: dict[str, str] = {}
+# 会话内存缓存：命中就不用读盘。
 SESSIONS: dict[str, dict] = {}
 
 
-def _persist_session(sid: str, session: dict) -> None:
-    SESSION_DIR.mkdir(parents=True, exist_ok=True)
-    (SESSION_DIR / f"{sid}.json").write_text(
+def _safe_name(name: str) -> str:
+    """用户名映射成安全文件名；原始名称存在文件里，用于核对是否重名。"""
+    return re.sub(r"[^0-9A-Za-z_\u4e00-\u9fa5-]", "_", name)
+
+
+def _hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
+    return salt, digest
+
+
+def _user_path(name: str) -> Path:
+    return USER_DIR / f"{_safe_name(name)}.json"
+
+
+def _issue_token(name: str) -> str:
+    token = secrets.token_urlsafe(24)
+    TOKENS[token] = name
+    return token
+
+
+def current_user(authorization: str | None = Header(None)) -> str:
+    """从 Authorization: Bearer <token> 取当前用户。"""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="请先登录")
+    name = TOKENS.get(authorization[7:].strip())
+    if not name:
+        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+    return name
+
+
+def _user_session_dir(user: str) -> Path:
+    d = SESSION_DIR / _safe_name(user)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _persist_session(user: str, sid: str, session: dict) -> None:
+    (_user_session_dir(user) / f"{sid}.json").write_text(
         json.dumps(session, ensure_ascii=False), encoding="utf-8"
     )
 
 
-def _load_session(sid: str) -> dict | None:
-    path = SESSION_DIR / f"{sid}.json"
+def _load_session(user: str, sid: str) -> dict | None:
+    path = _user_session_dir(user) / f"{sid}.json"
     if not path.exists():
         return None
     try:
@@ -64,11 +106,55 @@ def index() -> str:
     return INDEX_HTML.replace("__VER__", __version__)
 
 
+class AuthIn(BaseModel):
+    username: str
+    password: str
+
+
+@app.post("/api/register")
+def api_register(p: AuthIn) -> dict:
+    name = p.username.strip()
+    if not 2 <= len(name) <= 20:
+        raise HTTPException(status_code=400, detail="用户名 2–20 个字符")
+    if len(p.password) < 6:
+        raise HTTPException(status_code=400, detail="密码至少 6 位")
+
+    USER_DIR.mkdir(exist_ok=True)
+    path = _user_path(name)
+    if path.exists():
+        raise HTTPException(status_code=409, detail="用户名已被占用")
+
+    salt, digest = _hash_password(p.password)
+    path.write_text(
+        json.dumps({"username": name, "salt": salt, "hash": digest}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return {"token": _issue_token(name), "username": name}
+
+
+@app.post("/api/login")
+def api_login(p: AuthIn) -> dict:
+    path = _user_path(p.username.strip())
+    if not path.exists():
+        raise HTTPException(status_code=401, detail="用户名或密码不对")
+    info = json.loads(path.read_text(encoding="utf-8"))
+    _, digest = _hash_password(p.password, info["salt"])
+    if digest != info["hash"]:
+        raise HTTPException(status_code=401, detail="用户名或密码不对")
+    return {"token": _issue_token(info["username"]), "username": info["username"]}
+
+
+@app.get("/api/me")
+def api_me(user: str = Depends(current_user)) -> dict:
+    return {"username": user}
+
+
 @app.post("/api/check")
 def api_check(
     file: UploadFile = File(...),
     route: str = Form("fast"),
     deep: bool = Form(False),
+    user: str = Depends(current_user),
 ) -> dict:
     """上传一个提交包做预检。
 
@@ -131,8 +217,15 @@ def api_check(
         )
         session["created_at"] = time.time()
         session["report_id"] = rid
+        session["messages"] = [
+            {"role": "me", "text": "📦 " + (file.filename or "submission.zip")},
+            {"role": "result", "data": {
+                "stats": stats, "findings": items, "verdicts": verdicts,
+                "ran_llm": ran_llm, "report_url": f"/api/report/{rid}",
+            }},
+        ]
         SESSIONS[session_id] = session
-        _persist_session(session_id, session)
+        _persist_session(user, session_id, session)
 
     return {
         "report_id": rid,
@@ -153,12 +246,11 @@ class ChatIn(BaseModel):
 
 
 @app.get("/api/sessions")
-def api_sessions() -> list[dict]:
-    """历史会话列表（磁盘上的，重启也在）。"""
-    if not SESSION_DIR.exists():
-        return []
+def api_sessions(user: str = Depends(current_user)) -> list[dict]:
+    """当前账号的历史会话列表（落盘，重启/换浏览器都在）。"""
+    d = _user_session_dir(user)
     out: list[dict] = []
-    for p in SESSION_DIR.glob("*.json"):
+    for p in d.glob("*.json"):
         try:
             s = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -177,14 +269,33 @@ def api_sessions() -> list[dict]:
     return out
 
 
+@app.get("/api/session/{sid}/messages")
+def api_session_messages(sid: str, user: str = Depends(current_user)) -> dict:
+    """取一条历史会话的完整聊天记录。"""
+    session = _load_session(user, sid)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return {
+        "session_id": sid,
+        "zip_name": session.get("zip_name", ""),
+        "messages": session.get("messages", []),
+    }
+
+
 @app.post("/api/chat")
-def api_chat(payload: ChatIn) -> dict:
+def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
     """对本次检查结果追问。规则类问题走检索，开放问题走模型（失败自动降级）。"""
-    session = SESSIONS.get(payload.session_id) or _load_session(payload.session_id)
+    session = SESSIONS.get(payload.session_id) or _load_session(user, payload.session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在，请重新上传提交包")
     SESSIONS[payload.session_id] = session
-    return chat_answer(session, payload.question)
+
+    reply = chat_answer(session, payload.question)
+    session.setdefault("messages", [])
+    session["messages"].append({"role": "me", "text": payload.question})
+    session["messages"].append({"role": "bot", **reply})
+    _persist_session(user, payload.session_id, session)
+    return reply
 
 
 @app.get("/api/report/{report_id}", response_class=PlainTextResponse)
@@ -409,6 +520,45 @@ INDEX_HTML = """<!doctype html>
   .dots i:nth-child(2){animation-delay:.18s} .dots i:nth-child(3){animation-delay:.36s}
   @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 
+  /* ---------- 登录 ---------- */
+  .login{
+    position:fixed;inset:0;z-index:100;display:none;place-items:center;
+    background:radial-gradient(800px 400px at 50% 0%, rgba(255,176,32,.13), transparent 70%), var(--bg);
+  }
+  .login.on{display:grid}
+  .lcard{
+    width:340px;max-width:92vw;background:var(--panel);border:1px solid var(--line);
+    border-radius:18px;padding:28px 26px 24px;text-align:center;
+    box-shadow:0 24px 60px rgba(0,0,0,.55);
+  }
+  .lcard .logo{width:46px;height:46px;margin:0 auto 14px;font-size:20px;border-radius:13px}
+  .lcard h2{margin:0 0 6px;font-size:19px;font-weight:700}
+  .lsub{margin:0 0 18px;color:var(--dim2);font-size:12.5px}
+  .ltabs{display:flex;gap:6px;background:var(--bg);border:1px solid var(--line);
+    border-radius:10px;padding:4px;margin-bottom:14px}
+  .ltabs button{
+    flex:1;border:0;background:transparent;color:var(--dim);font-family:inherit;
+    font-size:13px;padding:7px 0;border-radius:7px;cursor:pointer;
+  }
+  .ltabs button.on{background:var(--panel2);color:var(--fg);font-weight:600}
+  .lcard input{
+    width:100%;margin-bottom:10px;background:var(--bg);border:1px solid var(--line);
+    border-radius:10px;padding:11px 13px;color:var(--fg);font:14px inherit;outline:none;
+  }
+  .lcard input:focus{border-color:#3c4a5a}
+  .lerr{min-height:18px;color:var(--red);font-size:12px;margin-bottom:6px}
+  .lbtn{
+    width:100%;border:0;border-radius:10px;padding:11px 0;cursor:pointer;
+    background:linear-gradient(180deg,#FFC24D,#FFA80A);color:#0B0F14;
+    font-weight:700;font-size:14.5px;font-family:inherit;
+  }
+  .lbtn:disabled{opacity:.6;cursor:default}
+  .lhint{margin-top:14px;color:var(--dim2);font-size:11px;line-height:1.6}
+  .who{color:var(--dim);font-size:12.5px;display:flex;align-items:center;gap:8px}
+  .logout{background:transparent;border:1px solid var(--line);color:var(--dim2);
+    border-radius:7px;font-size:11.5px;padding:3px 9px;cursor:pointer;font-family:inherit}
+  .logout:hover{color:var(--fg);border-color:#3a4757}
+
   @media(max-width:820px){
     .side{position:fixed;left:0;top:0;bottom:0;z-index:30;transform:translateX(-100%);
       transition:transform .2s;box-shadow:0 0 40px rgba(0,0,0,.5)}
@@ -421,6 +571,23 @@ INDEX_HTML = """<!doctype html>
 </style>
 </head>
 <body>
+
+<div class="login" id="login">
+  <div class="lcard">
+    <div class="logo">检</div>
+    <h2>提交包预检助手</h2>
+    <p class="lsub">登录后查看自己的检查记录</p>
+    <div class="ltabs">
+      <button class="on" data-mode="login">登录</button>
+      <button data-mode="reg">注册</button>
+    </div>
+    <input id="lu" placeholder="用户名" autocomplete="username">
+    <input id="lp" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">
+    <div class="lerr" id="lerr"></div>
+    <button class="lbtn" id="lgo">登录</button>
+    <div class="lhint">首次使用请先注册。账号只保存在本机，不上传。</div>
+  </div>
+</div>
 
 <div class="shell">
   <aside class="side" id="side">
@@ -438,6 +605,8 @@ INDEX_HTML = """<!doctype html>
       <button class="menu" id="menu">☰</button>
       <h1 id="title">新对话</h1>
       <div class="spacer"></div>
+      <span class="who"><span id="whoami"></span>
+        <button class="logout" id="logout">退出</button></span>
       <a class="report-link" id="reportLink" href="#" target="_blank">完整报告</a>
     </div>
 
@@ -465,8 +634,9 @@ INDEX_HTML = """<!doctype html>
 <script>
 const $ = (id) => document.getElementById(id);
 const inner = $('inner');
-const STORE = 'precheck_convs_v1';
 
+let TOKEN = localStorage.getItem('pk_token') || '';
+let ME = localStorage.getItem('pk_user') || '';
 let convs = [];
 let cur = null;
 
@@ -488,18 +658,19 @@ function esc(s){
 }
 function fmt(t){ return esc(t).replace(/\\n/g,'<br>'); }
 
-/* ---------- 存储 ---------- */
-function loadStore(){
-  try { convs = JSON.parse(localStorage.getItem(STORE) || '[]'); } catch(e){ convs = []; }
-  if (!Array.isArray(convs)) convs = [];
+/* ---------- 网络（带登录） ---------- */
+function authH(extra){
+  const h = Object.assign({}, extra || {});
+  if (TOKEN) h['Authorization'] = 'Bearer ' + TOKEN;
+  return h;
 }
-function saveStore(){
-  try {
-    localStorage.setItem(STORE, JSON.stringify(convs));
-    if (cur) localStorage.setItem('precheck_active_v1', cur.id);
-  } catch(e){ /* 超出配额就算了 */ }
+async function api(path, opts){
+  opts = opts || {};
+  opts.headers = authH(opts.headers);
+  const r = await fetch(path, opts);
+  if (r.status === 401){ doLogout('登录已失效，请重新登录'); throw new Error('未登录'); }
+  return r;
 }
-function uid(){ return 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2,5); }
 
 /* ---------- 渲染消息 ---------- */
 function renderRow(m){
@@ -512,9 +683,6 @@ function renderRow(m){
   return row;
 }
 function push(m){
-  if (!cur) return null;
-  cur.messages.push(m);
-  saveStore();
   const row = renderRow(m);
   scrollBottom();
   return row;
@@ -550,10 +718,8 @@ function chipRow(list){
 }
 
 /* ---------- 会话 ---------- */
-function newConv(){
-  cur = {id: uid(), sid:'', report:'', zip:'', ts: Date.now(), crit:0, messages: []};
-  convs.unshift(cur);
-  saveStore();
+function newChat(){
+  cur = null;
   inner.innerHTML = '';
   renderSide();
   updateHead();
@@ -566,30 +732,64 @@ function newConv(){
   $('msg').focus();
 }
 
-function switchConv(id){
-  const c = convs.find(x => x.id === id);
-  if (!c || c === cur) return;
+async function loadConvs(){
+  const r = await api('/api/sessions');
+  const rows = await r.json();
+  convs = rows.map(s => ({
+    sid: s.session_id,
+    zip: s.zip_name,
+    ts: (s.created_at || 0) * 1000,
+    crit: s.critical,
+    warn: s.warning,
+    report: s.report_id ? ('/api/report/' + s.report_id) : ''
+  }));
+}
+
+async function openConv(sid){
+  const c = convs.find(x => x.sid === sid);
+  if (!c) return;
   cur = c;
   inner.innerHTML = '';
-  (c.messages || []).forEach(renderRow);
-  if (!c.sid) addEmpty();
   renderSide();
   updateHead();
+  try{
+    const r = await api('/api/session/' + sid + '/messages');
+    const data = await r.json();
+    (data.messages || []).forEach(renderMsg);
+  }catch(e){
+    say('<div class="bubble">这条历史打不开：' + esc(e.message) + '</div>');
+  }
   scrollBottom();
   if (window.innerWidth <= 820) $('side').classList.remove('open');
 }
 
+function renderMsg(m){
+  if (m.role === 'me'){
+    renderRow({role:'me', html:'<div class="bubble">' + fmt(m.text) + '</div>'});
+  } else if (m.role === 'result'){
+    renderRow({role:'bot', wide:true, html:'<div class="bubble" style="padding:14px 16px">' +
+      buildResult(m.data) + '</div>'});
+  } else {
+    renderRow({role:'bot', html:textBubble(m.text || '',
+      {code:m.code, chips:m.chips, source:m.source})});
+  }
+}
+
 function renderSide(){
+  if (!convs.length){
+    $('convs').innerHTML = '<div style="color:var(--dim2);font-size:12px;padding:8px 10px">还没有检查记录</div>';
+    return;
+  }
   $('convs').innerHTML = convs.map(c => {
     const d = new Date(c.ts || Date.now());
     const t = (d.getMonth()+1) + '/' + d.getDate() + ' ' +
               String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
-    const badge = !c.sid ? ''
-      : (c.crit > 0 ? '<span class="cb crit">必须改 ' + c.crit + '</span>'
-        : (c.warn > 0 ? '<span class="cb warn">需改 ' + c.warn + '</span>'
-                      : '<span class="cb ok">通过</span>'));
-    return '<button class="conv' + (c === cur ? ' on' : '') + '" data-id="' + c.id + '">' +
-      '<div class="ct">' + esc(c.zip || '新对话') + '</div>' +
+    const badge = c.crit > 0 ? '<span class="cb crit">必须改 ' + c.crit + '</span>'
+      : (c.warn > 0 ? '<span class="cb warn">需改 ' + c.warn + '</span>'
+                    : '<span class="cb ok">通过</span>');
+    return '<button class="conv' + (cur && c.sid === cur.sid ? ' on' : '') +
+      '" data-id="' + c.sid + '">' +
+      '<div class="ct">' + esc(c.zip || '未命名') + '</div>' +
       '<div class="cm">' + t + ' ' + badge + '</div></button>';
   }).join('');
 }
@@ -604,6 +804,7 @@ function updateHead(){
     link.classList.remove('on');
   }
   $('fname').textContent = (cur && cur.zip) ? cur.zip : '';
+  $('whoami').textContent = ME || '';
 }
 
 function addEmpty(){
@@ -619,12 +820,8 @@ function addEmpty(){
 
 /* ---------- 检查 ---------- */
 async function doCheck(file){
-  if (!cur) newConv();
   const e = $('empty');
   if (e) e.remove();
-
-  cur.zip = file.name; cur.ts = Date.now(); saveStore();
-  updateHead(); renderSide();
 
   me('<div class="bubble">📦 ' + esc(file.name) + '</div>');
   const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在检查…</div>');
@@ -635,15 +832,17 @@ async function doCheck(file){
   fd.append('deep', $('deep').checked ? 'true' : 'false');
 
   try{
-    const r = await fetch('/api/check', { method:'POST', body: fd });
+    const r = await api('/api/check', { method:'POST', body: fd });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
     pending.remove();
-    cur.sid = j.session_id;
-    cur.report = j.report_url;
-    cur.crit = j.stats.critical;
-    cur.warn = j.stats.warning;
-    saveStore(); renderSide(); updateHead();
+
+    cur = {
+      sid: j.session_id, zip: file.name, ts: Date.now(),
+      crit: j.stats.critical, warn: j.stats.warning, report: j.report_url
+    };
+    convs.unshift(cur);
+    renderSide(); updateHead();
     renderResult(j);
     setTimeout(() => ask('先改哪个？', true), 350);
   }catch(err){
@@ -667,7 +866,7 @@ function issueHtml(f){
     '</div>';
 }
 
-function renderResult(j){
+function buildResult(j){
   const s = j.stats;
   const bad = j.findings.filter(f => f.violated);
   const must = s.critical, warn = s.warning, sug = s.suggestion;
@@ -692,8 +891,6 @@ function renderResult(j){
   html += '<div class="summary">' + esc(sm) + '</div>';
   html += chipRow(['先改哪个？','有哪些规则？','我能交了吗？']);
 
-  say('<div class="bubble" style="padding:14px 16px">' + html + '</div>', true);
-
   if (j.verdicts && j.verdicts.length){
     const fails = j.verdicts.filter(v => v.verdict === 'fail');
     if (fails.length){
@@ -706,12 +903,18 @@ function renderResult(j){
           (ev ? '<div class="kv"><b>问题在哪：</b><code>' + esc(ev) + '</code></div>' : '') +
           '</div>';
       }).join('');
-      say('<div class="bubble"><div style="margin-bottom:8px">深入检查还发现：</div>' +
-          '<div class="issues">' + items + '</div></div>');
+      html += '<div style="margin:16px 0 8px;color:var(--dim);font-size:13px">深入检查还发现：</div>' +
+              '<div class="issues">' + items + '</div>';
     } else {
-      say('<div class="bubble">深入检查通过：实验目的、原理、过程、结果四部分都写到了。</div>');
+      html += '<div style="margin-top:12px;color:var(--green);font-size:13px">' +
+              '深入检查通过：实验目的、原理、过程、结果四部分都写到了。</div>';
     }
   }
+  return html;
+}
+
+function renderResult(j){
+  say('<div class="bubble" style="padding:14px 16px">' + buildResult(j) + '</div>', true);
 }
 
 /* ---------- 追问 ---------- */
@@ -726,7 +929,7 @@ async function ask(q, silent){
   const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span></div>');
 
   try{
-    const r = await fetch('/api/chat', {
+    const r = await api('/api/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({session_id: cur.sid, question: q})
@@ -761,11 +964,11 @@ inner.addEventListener('click', e => {
 
 $('convs').addEventListener('click', e => {
   const b = e.target.closest('.conv');
-  if (b) switchConv(b.dataset.id);
+  if (b) openConv(b.dataset.id);
 });
 
 $('newChat').addEventListener('click', () => {
-  newConv();
+  newChat();
   if (window.innerWidth <= 820) $('side').classList.remove('open');
 });
 $('menu').addEventListener('click', () => $('side').classList.toggle('open'));
@@ -804,19 +1007,93 @@ document.addEventListener('drop', e => {
   if (f && f.name.toLowerCase().endsWith('.zip')) doCheck(f);
 });
 
-/* ---------- 启动 ---------- */
-loadStore();
-if (convs.length){
-  const aid = localStorage.getItem('precheck_active_v1');
-  cur = convs.find(c => c.id === aid) || convs[0];
+/* ---------- 登录 ---------- */
+let LMODE = 'login';
+
+document.querySelectorAll('.ltabs button').forEach(b => {
+  b.addEventListener('click', () => {
+    LMODE = b.dataset.mode;
+    document.querySelectorAll('.ltabs button').forEach(x => x.classList.toggle('on', x === b));
+    $('lgo').textContent = LMODE === 'login' ? '登录' : '注册并登录';
+    $('lerr').textContent = '';
+  });
+});
+
+function showLogin(msg){
+  $('login').classList.add('on');
+  $('lerr').textContent = msg || '';
+  setTimeout(() => $('lu').focus(), 60);
+}
+function hideLogin(){ $('login').classList.remove('on'); }
+
+function doLogout(msg){
+  TOKEN = ''; ME = '';
+  localStorage.removeItem('pk_token');
+  localStorage.removeItem('pk_user');
+  convs = []; cur = null;
   inner.innerHTML = '';
-  (cur.messages || []).forEach(renderRow);
-  if (!cur.sid) addEmpty();
-  renderSide();
+  // 回到登录模式，避免停在"注册"页再点一次变成重复注册
+  LMODE = 'login';
+  document.querySelectorAll('.ltabs button').forEach(x => x.classList.toggle('on', x.dataset.mode === 'login'));
+  $('lgo').textContent = '登录';
+  $('login').classList.add('on');
+  $('lerr').textContent = msg || '';
+  $('lp').value = '';
+}
+
+async function submitAuth(){
+  const u = $('lu').value.trim();
+  const p = $('lp').value;
+  if (!u || !p){ $('lerr').textContent = '用户名和密码都要填'; return; }
+  $('lgo').disabled = true;
+  $('lerr').textContent = '';
+  try{
+    const r = await fetch(LMODE === 'login' ? '/api/login' : '/api/register', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({username: u, password: p})
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
+    TOKEN = j.token; ME = j.username;
+    localStorage.setItem('pk_token', TOKEN);
+    localStorage.setItem('pk_user', ME);
+    $('lp').value = '';
+    hideLogin();
+    await boot();
+  }catch(err){
+    $('lerr').textContent = err.message;
+  }finally{
+    $('lgo').disabled = false;
+  }
+}
+
+$('lgo').addEventListener('click', submitAuth);
+$('lp').addEventListener('keydown', e => { if (e.key === 'Enter') submitAuth(); });
+$('lu').addEventListener('keydown', e => { if (e.key === 'Enter') $('lp').focus(); });
+$('logout').addEventListener('click', () => doLogout(''));
+
+/* ---------- 启动 ---------- */
+async function boot(){
   updateHead();
-  scrollBottom();
+  try{
+    await loadConvs();
+  }catch(e){
+    doLogout('');
+    return;
+  }
+  renderSide();
+  if (convs.length){
+    await openConv(convs[0].sid);
+  } else {
+    newChat();
+  }
+}
+
+if (!TOKEN){
+  showLogin('');
 } else {
-  newConv();
+  boot();
 }
 </script>
 </body>
