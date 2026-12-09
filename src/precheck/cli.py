@@ -302,12 +302,12 @@ def scan(
         findings = engine.run(root)
     stats = summarize(findings)
 
-    table = Table(title=f"确定性规则 · {zip_path.name}", show_lines=False)
-    table.add_column("规则", width=5)
-    table.add_column("严重度", width=10)
-    table.add_column("判定", width=6)
-    table.add_column("说明")
-    table.add_column("依据", overflow="fold")
+    table = Table(title=f"确定性规则 · {zip_path.name}", show_lines=False, expand=True)
+    table.add_column("规则", width=5, no_wrap=True)
+    table.add_column("严重度", width=11, no_wrap=True)
+    table.add_column("判定", width=6, no_wrap=True)
+    table.add_column("说明", ratio=4, min_width=24)
+    table.add_column("依据", ratio=5, min_width=26, overflow="fold")
 
     style = {"critical": "red", "warning": "yellow", "suggestion": "blue"}
     label = {"violated": "未通过", "passed": "通过", "skipped": "跳过"}
@@ -315,7 +315,7 @@ def scan(
         if f.status != "violated" and not show_passed:
             continue
         table.add_row(
-            f.rule_id, f.severity, label.get(f.status, f.status), f.desc, f.evidence[:100],
+            f.rule_id, f.severity, label.get(f.status, f.status), f.plain or f.desc, f.evidence[:100],
             style=style.get(f.severity) if f.violated else "dim",
         )
     console.print(table)
@@ -327,7 +327,7 @@ def scan(
         f"[dim]跳过 {stats['skipped']}[/dim]"
     )
     if engine.semantic_rules:
-        console.print(f"[dim]另有 {len(engine.semantic_rules)} 条语义规则需 LLM 判定（用 precheck check 跑）[/dim]")
+        console.print(f"[dim]另有 {len(engine.semantic_rules)} 条「报告内容是否写全」的检查需要 AI 阅读正文（用 precheck check 跑）[/dim]")
 
     if report:
         write_report(findings, meta, report, zip_name=zip_path.name,

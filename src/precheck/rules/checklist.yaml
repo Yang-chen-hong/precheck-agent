@@ -1,4 +1,4 @@
-# 规则清单 v0.4（2026-12-05）—— 23 条
+# 规则清单 v0.5（2026-12-09）—— 23 条
 # 严重度唯一来源：truth.yaml 不写 severity，一律从这里读。
 # check_type:
 #   deterministic —— 规则引擎判定，零误报，允许 critical
@@ -6,6 +6,12 @@
 # 约定：前置条件缺失时规则标记 skipped（例如没有 README 时 R02/R22 不判），
 #       避免"同一根因重复计数"把报告刷满。
 # 计数：23 条 = deterministic 19 + semantic 4
+#
+# 文本字段分三类，面向不同读者：
+#   desc  —— 技术描述：写清楚判定口径（答辩、文档、代码评审用）
+#   plain —— 学生看的标题：给任何专业的人看，不出现实现术语
+#   fix   —— 学生看的改法：一条可执行的动作
+#   tech  —— 实现说明：为什么不这样做（只进文档，不进界面）
 
 rules:
   # ===== 文件结构类（deterministic） =====
@@ -13,22 +19,29 @@ rules:
     severity: critical
     check_type: deterministic
     desc: 根目录存在 README.md
+    plain: 有一个说明文件 README.md
+    fix: 在压缩包最外层新建 README.md，写上项目是做什么的、怎么运行。
     check: file_exists
     target: README.md
 
   - id: R02
     severity: critical
     check_type: deterministic
-    desc: README 含"运行方法"或等效章节（关键词匹配，不交给 LLM）
+    desc: README 含"运行方法"或等效章节
+    plain: README 里写了"怎么运行"
+    fix: 在 README 里加一节「## 运行方法」，三行就够：装什么依赖、敲什么命令、跑起来应该看到什么。
     check: keyword_in_file
     target: README.md
     keywords: [运行方法, 如何运行, 使用方法, 运行步骤, 运行, run, usage]
+    tech: 关键词匹配，不交给 LLM —— 这是确定性检查，零误报、零成本
     note: target 缺失时跳过，由 R01 负责报告
 
   - id: R22
     severity: warning
     check_type: deterministic
     desc: README 含"项目概述/简介"或等效章节
+    plain: README 开头说了"这个项目是做什么的"
+    fix: 在 README 第一段用两三句话说清楚：解决什么问题、给谁用、有什么功能。
     check: keyword_in_file
     target: README.md
     keywords: [项目概述, 项目简介, 概述, 简介, 项目介绍, overview, introduction]
@@ -38,6 +51,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: requirements.txt 存在且非空
+    plain: 有一份依赖清单 requirements.txt，而且不是空的
+    fix: 在命令行执行 pip freeze > requirements.txt，把用到的库列出来。
     check: file_not_empty
     target: requirements.txt
 
@@ -45,6 +60,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 源代码目录命名为 src/（建议项，非强制）
+    plain: 源代码放在 src/ 目录里（建议项，不改也能交）
+    fix: 新建 src/ 目录，把 .py 文件移进去。老师一眼就能找到代码。
     check: dir_exists
     target: src/
 
@@ -52,6 +69,8 @@ rules:
     severity: critical
     check_type: deterministic
     desc: 存在至少一个 .py 源文件
+    plain: 包里确实有代码文件
+    fix: 检查是不是只交了报告、忘了放代码，或者压缩时把代码目录排除了。
     check: glob_exists
     target_pattern: "**/*.py"
 
@@ -59,6 +78,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 报告路径（含目录名）含学号（≥8 位连续数字）
+    plain: 报告文件名里带你的学号
+    fix: 把报告改成「学号_姓名_报告.docx」，例如 202530224014_杨陈宏_报告.docx。
     check: filename_regex
     target_pattern: ["*.docx", "*.pdf"]
     pattern: '\d{8,}'
@@ -67,6 +88,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 存在 docs/ 过程文档目录（开发日志、调试记录）
+    plain: 有 docs/ 目录用来放过程文档
+    fix: 新建 docs/ 目录，把开发日志、调试记录放进去，证明过程是逐步做出来的。
     check: dir_exists
     target: docs/
 
@@ -74,6 +97,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 提交包内没有未解压的嵌套 .zip
+    plain: 压缩包里没有套着另一个没解压的压缩包
+    fix: 先把里面那个 zip 解压，再把内容一起重新打成一个包。
     check: no_nested_zip
     target_pattern: "**/*.zip"
 
@@ -81,6 +106,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 提交包内没有临时/缓存文件（__pycache__、.DS_Store、Thumbs.db）
+    plain: 包里没有缓存、临时文件这类垃圾
+    fix: 打包前删掉 __pycache__、.idea、.venv、.pytest_cache 这些目录再压缩。
     check: junk_files
     junk_names: [__pycache__, .DS_Store, Thumbs.db, .idea, .venv, node_modules, .pytest_cache]
 
@@ -88,6 +115,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 提交包体积合理（< 50 MB）
+    plain: 提交包不超过 50 MB
+    fix: 把数据集、模型文件、视频这类大文件删掉或换成链接，再压缩提交。
     check: size_limit
     max_bytes: 52428800
 
@@ -96,21 +125,28 @@ rules:
     severity: critical
     check_type: deterministic
     desc: 所有 .py 文件通过 ast.parse（无语法错误）
+    plain: 代码没有语法错误，能正常打开运行
+    fix: 按提示的文件和行号改；改完在本地跑一次 python 文件名.py，确认能启动。
     check: ast_parse
     target_pattern: "**/*.py"
 
   - id: R13
     severity: warning
     check_type: deterministic
-    desc: 标准库调用链无拼写错误（AST 静态检查，绝不执行学生代码）
+    desc: 标准库调用链无拼写错误（AST 静态检查）
+    plain: 常用的库调用没有拼写错误
+    fix: 看提示的那一行，比如 os.path.join 有没有写成 os.paht.join。
     check: ast_attr_whitelist
     target_pattern: "**/*.py"
     modules: [os.path]
+    tech: 用 AST 做静态检查，绝不执行学生代码
 
   - id: R12
     severity: critical
     check_type: deterministic
     desc: 源码中无硬编码密钥 / token / 密码
+    plain: 代码里没有写死密码、密钥、token
+    fix: 把密钥移到 .env 文件、代码里读环境变量；已经传出去的要立刻作废重发。
     check: secret_scan
     target_pattern: "**/*.py"
     note: 只报"疑似"，附证据行，由人确认；匹配 sk- 长串、password=字面量
@@ -119,6 +155,8 @@ rules:
     severity: suggestion
     check_type: deterministic
     desc: 源码中无硬编码绝对路径（C:\ / /home/ / /Users/）
+    plain: 代码里没有写死自己电脑的路径
+    fix: 改成相对路径，例如 "./data/input.txt"，换台电脑也能跑。
     check: abs_path_scan
     target_pattern: "**/*.py"
 
@@ -126,6 +164,8 @@ rules:
     severity: suggestion
     check_type: deterministic
     desc: 存在明确程序入口（if __name__ == "__main__" 或 main 函数）
+    plain: 代码里有一个明确的启动入口
+    fix: '在入口文件末尾加 if __name__ == "__main__": main()，让人知道从哪开始跑。'
     check: has_entrypoint
     target_pattern: "**/*.py"
     note: 语法错误的文件跳过，由 R11 负责报告
@@ -134,6 +174,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 文本源码文件可按 UTF-8 解码（无 GBK 乱码）
+    plain: 代码文件用 UTF-8 编码，别人打开不会乱码
+    fix: 用编辑器把文件另存为 UTF-8 编码，再重新提交。
     check: utf8_decodable
     target_pattern: "**/*.py"
 
@@ -142,6 +184,8 @@ rules:
     severity: critical
     check_type: deterministic
     desc: 报告文件可正常打开（真 docx/pdf，不是改名后的 txt）
+    plain: 报告能正常打开，是真 Word/PDF 文件
+    fix: 用 Word 打开后「另存为」.docx，不要只是把后缀名改成 .docx。
     check: doc_openable
     target_pattern: ["*.docx", "*.pdf"]
 
@@ -149,6 +193,8 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 报告正文不少于 100 字（避免交空壳报告）
+    plain: 报告正文内容足够（至少 100 字）
+    fix: 把实验过程、结果和结论补进去，空壳报告会被直接退回。
     check: docx_min_chars
     target_pattern: ["*.docx"]
     min_chars: 100
@@ -159,6 +205,8 @@ rules:
     severity: warning
     check_type: semantic
     desc: 报告包含"实验目的"或等效章节
+    plain: 报告写了"为什么做这个实验"
+    fix: 加一节「实验目的」，两三句话说清目标，以及你要解决什么问题。
     check: section_semantic
     section: 实验目的|目的|引言|概述
     fixable: true
@@ -167,6 +215,8 @@ rules:
     severity: warning
     check_type: semantic
     desc: 报告包含"实验原理/方法"或等效章节
+    plain: 报告写了"用了什么原理或方法"
+    fix: 加一节「实验原理」，说明用到的理论、公式或技术路线。
     check: section_semantic
     section: 实验原理|原理|方法|理论基础
     fixable: true
@@ -175,6 +225,8 @@ rules:
     severity: warning
     check_type: semantic
     desc: 报告包含"实现过程/算法"或等效章节
+    plain: 报告写了"具体是怎么做的"
+    fix: 加一节「实现过程」，按步骤写清关键操作、遇到的问题和解决方式。
     check: section_semantic
     section: 实现过程|实现|算法|设计
     fixable: true
@@ -183,6 +235,8 @@ rules:
     severity: warning
     check_type: semantic
     desc: 报告包含"结果分析"或"总结/结论"章节
+    plain: 报告写了"结果是什么、说明了什么"
+    fix: 加一节「结果分析」，贴数据和截图，并解释为什么是这个结果。
     check: section_semantic
     section: 结果分析|结果|总结|结论
     fixable: true

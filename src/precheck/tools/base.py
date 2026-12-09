@@ -384,7 +384,7 @@ class LocalToolbox:
         self.semantic_verdicts = [v for v in self.semantic_verdicts if v["rule"] != rule_id]
         self.semantic_verdicts.append({
             "rule": rule_id,
-            "desc": sem_ids[rule_id]["desc"],
+            "desc": sem_ids[rule_id].get("plain") or sem_ids[rule_id]["desc"],
             "verdict": verdict,
             "confidence": round(confidence, 2),
             "evidence": evidence[:200],

@@ -80,12 +80,12 @@ def render_markdown(
         lines += ["| 规则 | 说明 | 证据 |", "|---|---|---|"]
         for f in group:
             evidence = f.evidence.replace("|", "/")[:160]
-            lines.append(f"| {f.rule_id} | {f.desc} | {evidence} |")
+            lines.append(f"| {f.rule_id} | {f.plain or f.desc} | {evidence} |")
         lines.append("")
 
     # 语义层（LLM）结果
     if notes:
-        lines += ["## 语义层判定（LLM，仅供参考）", ""]
+        lines += ["## 内容完整性检查（AI 阅读报告正文，仅供参考）", ""]
         for note in notes:
             conf = note.get("confidence")
             conf_text = f"（置信度 {conf:.0%}）" if isinstance(conf, (int, float)) else ""
@@ -103,7 +103,7 @@ def render_markdown(
     for f in findings:
         lines.append(
             f"| {f.rule_id} | {f.severity} | {STATUS_LABEL.get(f.status, f.status)} "
-            f"| {f.desc} | {f.evidence.replace('|', '/')[:120]} |"
+            f"| {f.desc if not f.plain else f.plain} | {f.evidence.replace('|', '/')[:120]} |"
         )
     lines.append("")
     return "\n".join(lines)

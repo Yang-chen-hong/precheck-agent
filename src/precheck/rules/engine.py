@@ -44,6 +44,8 @@ class Finding:
     status: str  # violated / passed / skipped
     evidence: str = ""
     check_type: str = "deterministic"
+    plain: str = ""  # 学生看的标题（不出现实现术语）
+    fix: str = ""    # 学生看的改法
 
     @property
     def violated(self) -> bool:
@@ -447,6 +449,7 @@ class RuleEngine:
                 findings.append(Finding(
                     rule_id=rule["id"], severity=rule["severity"], desc=rule["desc"],
                     status="skipped", evidence=f"检查项 {rule['check']} 未实现",
+                    plain=rule.get("plain", ""), fix=rule.get("fix", ""),
                 ))
                 continue
             try:
@@ -456,6 +459,7 @@ class RuleEngine:
             findings.append(Finding(
                 rule_id=rule["id"], severity=rule["severity"], desc=rule["desc"],
                 status=status, evidence=evidence,
+                plain=rule.get("plain", ""), fix=rule.get("fix", ""),
             ))
         return findings
 

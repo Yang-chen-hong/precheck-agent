@@ -516,12 +516,14 @@ function render(j){
   function issue(f){
     const sev = SEV[f.severity] || {label:f.severity, cls:'suggestion'};
     const ev = (f.evidence || '').trim();
+    const title = f.plain || f.desc;
+    const advice = f.fix || ADVICE[f.severity];
     return '<div class="issue ' + sev.cls + '">' +
       '<div class="issue-top"><span class="badge ' + sev.cls + '">' + sev.label + '</span>' +
       '<span class="rid">' + esc(f.rule_id) + '</span></div>' +
-      '<div class="issue-title">' + esc(f.desc) + '</div>' +
+      '<div class="issue-title">' + esc(title) + '</div>' +
       (ev ? '<div class="kv"><div><b>问题在哪：</b><code>' + esc(ev) + '</code></div></div>' : '') +
-      '<div class="fix"><b>怎么改：</b>' + ADVICE[f.severity] + '</div>' +
+      '<div class="fix"><b>怎么改：</b>' + esc(advice) + '</div>' +
       '</div>';
   }
 
