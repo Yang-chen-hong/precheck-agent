@@ -193,7 +193,7 @@ rules:
     severity: warning
     check_type: deterministic
     desc: 报告正文不少于 100 字（避免交空壳报告）
-    plain: 报告正文内容足够（至少 100 字）
+    plain: 报告正文至少 100 字（别交空壳报告）
     fix: 把实验过程、结果和结论补进去，空壳报告会被直接退回。
     check: docx_min_chars
     target_pattern: ["*.docx"]

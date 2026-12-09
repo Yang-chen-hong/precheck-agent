@@ -597,7 +597,7 @@ INDEX_HTML = """<!doctype html>
     </div>
     <button class="newbtn" id="newChat">＋ 新对话</button>
     <div class="convs" id="convs"></div>
-    <div class="side-foot">历史记录保存在本机浏览器，换包检查请点「新对话」</div>
+    <div class="side-foot">历史记录保存在你的账号下，换个浏览器登录也能看到</div>
   </aside>
 
   <div class="main">
