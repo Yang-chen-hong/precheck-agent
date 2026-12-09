@@ -208,7 +208,7 @@ rules:
     plain: 报告写了"为什么做这个实验"
     fix: 加一节「实验目的」，两三句话说清目标，以及你要解决什么问题。
     check: section_semantic
-    section: 实验目的|目的|引言|概述
+    section: 实验目的|目的|引言|概述|摘要|背景|问题重述|abstract|introduction
     fixable: true
 
   - id: R08
@@ -218,7 +218,7 @@ rules:
     plain: 报告写了"用了什么原理或方法"
     fix: 加一节「实验原理」，说明用到的理论、公式或技术路线。
     check: section_semantic
-    section: 实验原理|原理|方法|理论基础
+    section: 实验原理|原理|方法|理论基础|模型|理论|分析|method|theory|model
     fixable: true
 
   - id: R09
@@ -228,7 +228,7 @@ rules:
     plain: 报告写了"具体是怎么做的"
     fix: 加一节「实现过程」，按步骤写清关键操作、遇到的问题和解决方式。
     check: section_semantic
-    section: 实现过程|实现|算法|设计
+    section: 实现过程|实现|算法|设计|案例|论证|求解|过程|analysis|case
     fixable: true
 
   - id: R10
@@ -238,5 +238,17 @@ rules:
     plain: 报告写了"结果是什么、说明了什么"
     fix: 加一节「结果分析」，贴数据和截图，并解释为什么是这个结果。
     check: section_semantic
-    section: 结果分析|结果|总结|结论
+    section: 结果分析|结果|总结|结论|讨论|conclusion|results|discussion
     fixable: true
+
+# ===== 提交类型画像（跨专业支持）=====
+# code ：编程类提交（计算机/软件/自动化…），跑全部 23 条规则
+# paper：论文/案例类提交（法学、英语、数学…）。这类包通常只有 docx/pdf，
+#        没有 src/、requirements.txt、.py，所以编程类规则**不适用**，
+#        应标 skipped 而不是 violated —— 否则法学生的案例分析报告会被判
+#        "缺 src/、缺 .py、缺依赖清单" 三条重罪，全是误报。
+profiles:
+  code:
+    only: null
+  paper:
+    only: [R06, R07, R08, R09, R10, R14, R15, R16, R19, R20]

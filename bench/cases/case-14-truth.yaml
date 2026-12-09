@@ -1,0 +1,15 @@
+case: case-14
+zip: case-14_english.zip
+description: 英语专业 · 论文 —— 正文过短、缺方法章节、文件名无学号、带 .DS_Store
+expected_defect_count: 5
+defects:
+- rule: R06
+  desc: 报告文件名「论文终稿.docx」不含学号
+- rule: R14
+  desc: 提交包内含 .DS_Store
+- rule: R20
+  desc: 报告正文不足 100 字（只有两句话）
+- rule: R08
+  desc: 论文只有 Introduction / Conclusion，缺方法部分
+- rule: R09
+  desc: 缺分析/论证章节

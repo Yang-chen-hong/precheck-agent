@@ -530,6 +530,55 @@ def make_case_12(case_dir: Path) -> None:
     _replace_report(case_dir, [(0, filler)])
 
 
+
+def _paper_report(case_dir: Path, name: str, sections) -> None:
+    """论文/案例类提交：只有报告与附件，没有源码。"""
+    (case_dir / "report").mkdir()
+    _make_docx(case_dir / "report" / name, sections)
+
+
+def make_case_13(case_dir: Path) -> None:
+    """法学院：案例分析报告，文件名忘带学号、报告没写结论。"""
+    body = ("本案系一起因网络购物合同履行引发的纠纷。消费者于三月下单购买学习设备，"
+            "商家以库存不足为由迟迟未发货，双方就违约责任与赔偿范围产生分歧。"
+            "以下按照事实梳理、争点归纳、规范适用的顺序展开论述。")
+    _paper_report(case_dir, "案例分析报告.docx", [
+        (1, "摘要"), (0, body),
+        (1, "一、案情简介"), (0, body),
+        (1, "二、争议焦点"), (0, "争点一：合同是否成立并生效。争点二：商家迟延履行能否免责。"
+                              "争点三：消费者主张的赔偿范围是否包含可得利益。"),
+        (1, "三、法律分析"), (0, "依据民法典合同编相关规定，买卖合同自承诺生效时成立。"
+                              "商家以库存不足为由拒绝发货，不属于不可抗力，不能免除违约责任。"
+                              "消费者可主张继续履行或解除合同并要求赔偿损失。"),
+    ])
+
+
+def make_case_14(case_dir: Path) -> None:
+    """英语专业：论文正文过短、缺方法章节、文件名无学号、带了 .DS_Store。"""
+    _paper_report(case_dir, "论文终稿.docx", [
+        (1, "Introduction"), (0, "This paper studies metaphor in headlines."),
+        (1, "Conclusion"), (0, "Metaphor slows reading."),
+    ])
+    (case_dir / ".DS_Store").write_bytes(b"\x00\x01")
+
+
+def make_case_15(case_dir: Path) -> None:
+    """数学专业：建模报告完整，但把数据包又压了一层 zip。"""
+    body = ("本文针对城市共享单车调度问题建立整数规划模型，以最小化缺车惩罚与调度成本为目标，"
+            "在需求预测的基础上给出分时段调度方案，并用小规模算例验证有效性。")
+    _paper_report(case_dir, "202530224014_杨陈宏_建模报告.docx", [
+        (1, "摘要"), (0, body),
+        (1, "一、问题重述"), (0, body),
+        (1, "二、模型假设"), (0, "假设各站点需求独立同分布，调度车辆容量固定，忽略天气突变影响。"),
+        (1, "三、模型建立"), (0, "以站点缺车量为状态变量，以调度次数为决策变量，建立整数规划模型，"
+                              "约束包括车辆容量、时段衔接与非负性。"),
+        (1, "四、求解过程"), (0, "采用分支定界求解小规模算例，得到最优调度方案与目标函数值。"),
+        (1, "五、结论"), (0, "模型可在十分钟内给出可行调度方案，缺车率下降约两成。"),
+    ])
+    with zipfile.ZipFile(case_dir / "data.zip", "w") as zf:
+        zf.writestr("demand.csv", "station,demand\nA,12\nB,7\n")
+
+
 def pack(case_dir: Path, zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in case_dir.rglob("*"):
@@ -594,6 +643,9 @@ def main() -> None:
     build("case-10", make_case_10, "case-10_messy_name.zip")
     build("case-11", make_case_11, "case-11_no_entry.zip")
     build("case-12", make_case_12, "case-12_clean_shell.zip")
+    build("case-13", make_case_13, "case-13_law.zip")
+    build("case-14", make_case_14, "case-14_english.zip")
+    build("case-15", make_case_15, "case-15_math.zip")
 
     if "--verify" in sys.argv:
         print("\n=== 自检 healthy 包 ===")

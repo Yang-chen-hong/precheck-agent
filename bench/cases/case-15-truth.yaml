@@ -1,0 +1,7 @@
+case: case-15
+zip: case-15_math.zip
+description: 数学专业 · 建模报告 —— 内容完整，但把数据包又压了一层 zip
+expected_defect_count: 1
+defects:
+- rule: R15
+  desc: 提交包内含未解压的 data.zip

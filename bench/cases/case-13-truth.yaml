@@ -1,0 +1,9 @@
+case: case-13
+zip: case-13_law.zip
+description: 法学院 · 案例分析报告 —— 文件名忘带学号、报告没写结论（不适用编程规则）
+expected_defect_count: 2
+defects:
+- rule: R06
+  desc: 报告文件名「案例分析报告.docx」不含学号
+- rule: R10
+  desc: 报告有摘要/案情/争点/分析，缺「结论」

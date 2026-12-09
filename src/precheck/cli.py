@@ -301,6 +301,7 @@ def scan(
     with open_submission(zip_path) as (root, meta):
         findings = engine.run(root)
     stats = summarize(findings)
+    console.print(f"[dim]提交类型：{engine.profile}（按类型选择规则子集）[/dim]")
 
     table = Table(title=f"确定性规则 · {zip_path.name}", show_lines=False, expand=True)
     table.add_column("规则", width=5, no_wrap=True)

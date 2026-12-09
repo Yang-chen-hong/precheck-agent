@@ -125,6 +125,20 @@ def load_submission(zip_path: Path) -> tuple[Path, SubmissionMeta]:
     return _extract(zip_path, Path(tempfile.mkdtemp(prefix="precheck-scan-")))
 
 
+def detect_profile(root: Path) -> str:
+    """按包内容判断提交类型。
+
+    有 .py → code（编程类，跑全量规则）
+    只有 docx/pdf → paper（论文/案例类，跑交付物形态规则）
+    其余 → code（保守：宁可多查）
+    """
+    if any(root.rglob("*.py")):
+        return "code"
+    if any(p.is_file() and p.suffix.lower() in {".docx", ".pdf"} for p in root.rglob("*")):
+        return "paper"
+    return "code"
+
+
 def _norm_root(root: Path) -> Path:
     """zip 里如果只套了一个目录，自动下钻。"""
     entries = list(root.iterdir())
@@ -432,6 +446,8 @@ class RuleEngine:
         data = yaml.safe_load((rules_file or RULES_FILE).read_text(encoding="utf-8"))
         self.rules: list[dict[str, Any]] = data["rules"]
         self._by_id = {r["id"]: r for r in self.rules}
+        self.profiles: dict[str, Any] = data.get("profiles") or {}
+        self.profile: str = "code"  # 由 run() 写入，供 CLI/报告读取
 
     @property
     def deterministic_rules(self) -> list[dict]:
@@ -441,9 +457,23 @@ class RuleEngine:
     def semantic_rules(self) -> list[dict]:
         return [r for r in self.rules if r["check_type"] == "semantic"]
 
-    def run(self, root: Path) -> list[Finding]:
+    def _allowed(self, profile: str) -> set[str] | None:
+        """该画像允许跑的规则集合；None 表示全量。"""
+        only = (self.profiles.get(profile) or {}).get("only")
+        return set(only) if only else None
+
+    def run(self, root: Path, profile: str | None = None) -> list[Finding]:
+        self.profile = profile or detect_profile(root)
+        allowed = self._allowed(self.profile)
         findings: list[Finding] = []
         for rule in self.deterministic_rules:
+            if allowed is not None and rule["id"] not in allowed:
+                findings.append(Finding(
+                    rule_id=rule["id"], severity=rule["severity"], desc=rule["desc"],
+                    status="skipped",
+                    evidence=f"不适用：{self.profile} 类提交不检查这条（仅编程类）",
+                ))
+                continue
             fn = CHECKS.get(rule["check"])
             if fn is None:
                 findings.append(Finding(

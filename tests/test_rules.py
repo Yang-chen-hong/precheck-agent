@@ -159,3 +159,39 @@ def test_summarize_counts():
     s = summarize(findings)
     assert s == {"total": 5, "violated": 3, "critical": 1, "warning": 1,
                  "suggestion": 1, "passed": 1, "skipped": 1}
+
+
+def test_检测提交类型(tmp_path):
+    """有 .py → code；只有 docx/pdf → paper。"""
+    from precheck.rules.engine import detect_profile
+
+    code = tmp_path / "code"
+    (code / "src").mkdir(parents=True)
+    (code / "src" / "m.py").write_text("print(1)\n", encoding="utf-8")
+    assert detect_profile(code) == "code"
+
+    paper = tmp_path / "paper"
+    paper.mkdir()
+    (paper / "报告.docx").write_bytes(b"PK\x03\x04")
+    assert detect_profile(paper) == "paper"
+
+
+def test_论文类不把编程规则当违规():
+    """法学/英语/数学的包不该被判"缺 .py、缺 requirements"。"""
+    engine = RuleEngine()
+    with open_submission(CASES / "case-13_law.zip") as (root, _meta):
+        findings = {f.rule_id: f for f in engine.run(root)}
+    assert engine.profile == "paper"
+    for rid in ("R03", "R04", "R05", "R11", "R23"):
+        assert findings[rid].status == "skipped", f"{rid} 应标不适用，实际 {findings[rid].status}"
+    assert findings["R06"].status == "violated"  # 通用规则照常检查
+
+
+def test_跨专业三份命中与真值一致():
+    engine = RuleEngine()
+    for case, expect in (("case-13_law.zip", {"R06"}),
+                         ("case-14_english.zip", {"R06", "R14", "R20"}),
+                         ("case-15_math.zip", {"R15"})):
+        with open_submission(CASES / case) as (root, _meta):
+            bad = {f.rule_id for f in engine.run(root) if f.violated}
+        assert bad == expect, f"{case}: {bad} != {expect}"

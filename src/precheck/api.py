@@ -10,7 +10,9 @@
 """
 from __future__ import annotations
 
+import json
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -27,9 +29,27 @@ from .router import decide
 
 app = FastAPI(title="Precheck Agent", version=__version__)
 REPORT_DIR = Path("reports")
+SESSION_DIR = REPORT_DIR / "sessions"
 
-# 会话：一次检查一份，供追问使用。进程内存储，重启即清空（够用且无依赖）。
+# 会话：一次检查一份，供追问使用。内存缓存 + 磁盘落盘，重启后历史会话仍可继续追问。
 SESSIONS: dict[str, dict] = {}
+
+
+def _persist_session(sid: str, session: dict) -> None:
+    SESSION_DIR.mkdir(parents=True, exist_ok=True)
+    (SESSION_DIR / f"{sid}.json").write_text(
+        json.dumps(session, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def _load_session(sid: str) -> dict | None:
+    path = SESSION_DIR / f"{sid}.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 # ---------- 端点 ----------
@@ -104,11 +124,15 @@ def api_check(
         stats = stats_of(findings)
         items = findings_to_dict(findings)
         session_id = uuid.uuid4().hex[:12]
-        SESSIONS[session_id] = build_session(
+        session = build_session(
             items, stats, ran_llm,
             zip_name=file.filename or "submission.zip",
             route_note=note,
         )
+        session["created_at"] = time.time()
+        session["report_id"] = rid
+        SESSIONS[session_id] = session
+        _persist_session(session_id, session)
 
     return {
         "report_id": rid,
@@ -128,12 +152,38 @@ class ChatIn(BaseModel):
     question: str
 
 
+@app.get("/api/sessions")
+def api_sessions() -> list[dict]:
+    """历史会话列表（磁盘上的，重启也在）。"""
+    if not SESSION_DIR.exists():
+        return []
+    out: list[dict] = []
+    for p in SESSION_DIR.glob("*.json"):
+        try:
+            s = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        st = s.get("stats", {})
+        out.append({
+            "session_id": p.stem,
+            "zip_name": s.get("zip_name", ""),
+            "created_at": s.get("created_at", 0),
+            "report_id": s.get("report_id", ""),
+            "critical": st.get("critical", 0),
+            "warning": st.get("warning", 0),
+            "suggestion": st.get("suggestion", 0),
+        })
+    out.sort(key=lambda x: x["created_at"], reverse=True)
+    return out
+
+
 @app.post("/api/chat")
 def api_chat(payload: ChatIn) -> dict:
     """对本次检查结果追问。规则类问题走检索，开放问题走模型（失败自动降级）。"""
-    session = SESSIONS.get(payload.session_id)
+    session = SESSIONS.get(payload.session_id) or _load_session(payload.session_id)
     if session is None:
-        raise HTTPException(status_code=404, detail="会话已过期，请重新上传提交包")
+        raise HTTPException(status_code=404, detail="会话不存在，请重新上传提交包")
+    SESSIONS[payload.session_id] = session
     return chat_answer(session, payload.question)
 
 
