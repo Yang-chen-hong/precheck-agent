@@ -82,7 +82,7 @@ def run_rules(case: str) -> tuple[set[str], int, int]:
 
 # ---------- 配置 2：LLM only（单次判定，不给确定性工具） ----------
 
-def _material(root: Path, limit: int = 3500) -> str:
+def _material(root: Path, limit: int = 12000) -> str:
     """给模型的原始材料：文件清单 + 文本文件正文（截断）。"""
     parts = []
     files = sorted(p for p in root.rglob("*") if p.is_file())

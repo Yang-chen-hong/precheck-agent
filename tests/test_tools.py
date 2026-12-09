@@ -35,7 +35,8 @@ def test_unpack_lists_tree(box):
 def test_list_files(box):
     _unpack(box)
     out = box.call("list_files", {})
-    assert out.startswith("共 3 个文件")
+    assert out.startswith("共 ")
+    assert "src/main.py" in out
 
 
 def test_read_text(box):
@@ -46,8 +47,8 @@ def test_read_text(box):
 
 def test_search_text(box):
     _unpack(box)
-    out = box.call("search_text", {"keyword": "hello"})
-    assert "src/main.py:1" in out
+    out = box.call("search_text", {"keyword": "算法导论"})
+    assert "data/borrow.csv" in out
 
 
 def test_search_text_miss(box):
@@ -71,8 +72,10 @@ def test_syntax_finds_error(box):
 
 def test_docx_headings(box):
     _unpack(box)
-    out = box.call("read_docx_headings", {"rel_path": "报告.docx"})
-    assert "实验目的" in out  # case-01 报告只有这一个标题
+    # 报告文件名因案例而异，动态找第一个 docx，避免测试绑死字面文件名
+    report = next(box.root.rglob("*.docx")).relative_to(box.root).as_posix()
+    out = box.call("read_docx_headings", {"rel_path": report})
+    assert "实验目的" in out
 
 
 def test_docx_rejects_non_docx(box):

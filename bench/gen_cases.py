@@ -1,11 +1,16 @@
-"""生成基准集：1 份正例 + 3 份带病包 + 1 份"套一层目录"的正常包（用 python-docx 生成真 docx）。
+"""生成基准集：真实作业体量（多模块源码、约 2000 字报告、完整 README/docs）。
+
+设计原则：
+1. **每份包都像真实提交**：README 有章节、源码有模块划分、报告有 H1/H2 与表格；
+2. 缺陷是「真实学生常犯的」：漏交 README、依赖清单空着、报告少写两章、
+   源码里有个拼写错误、文件名没带学号——而不是整份包只有三行字；
+3. 每份 case 都从 make_healthy() 出发做**最小改动**，只违反预期的几条规则。
 
 真值（truth）以 bench/cases/*-truth.yaml 为唯一真源，本脚本**只生成 zip，不写 truth**。
-这样避免"脚本里一份、yaml 里一份"两处打架 —— 手改过的真值不会被重跑覆盖。
 
 用法：
     python bench/gen_cases.py          # 重建全部 zip
-    python bench/gen_cases.py --verify # 重建 + 自检（healthy 包必须能被解析、语法必须全过）
+    python bench/gen_cases.py --verify # 重建 + 自检
 """
 import ast
 import io
@@ -17,11 +22,14 @@ from pathlib import Path
 
 CASES_DIR = Path(__file__).parent / "cases"
 
+STUDENT_ID = "202530224014"
+STUDENT_NAME = "杨陈宏"
 
-# ---------- 用 python-docx 生成真 docx ----------
+
+# ---------- 真 docx ----------
 
 def _make_docx(path, sections):
-    """生成真 .docx：sections = [(标题级别, 文字), ...]，0=正文 1=一级标题 2=二级标题"""
+    """生成真 .docx：sections = [(级别, 文字), ...]，0=正文 1=一级标题 2=二级标题"""
     from docx import Document
 
     doc = Document()
@@ -37,260 +45,530 @@ def _make_docx(path, sections):
     doc.save(str(path))
 
 
-def make_healthy(case_dir):
-    """完美提交包"""
-    (case_dir / "src").mkdir()
-    (case_dir / "src" / "main.py").write_text(
-        "def greet(name: str) -> str:\n"
-        "    return f'Hello, {name}!'\n\n"
-        "def main():\n"
-        "    print(greet('World'))\n\n"
-        "if __name__ == '__main__':\n"
-        "    main()\n", encoding="utf-8")
+def _add_table(path, header, rows):
+    """给已存在的 docx 追加一张表（真实报告几乎都有表格）。"""
+    from docx import Document
 
-    (case_dir / "src" / "utils.py").write_text(
-        "def add(a, b):\n"
-        "    return a + b\n", encoding="utf-8")
+    doc = Document(str(path))
+    table = doc.add_table(rows=1, cols=len(header))
+    table.style = "Table Grid"
+    for i, h in enumerate(header):
+        table.rows[0].cells[i].text = h
+    for row in rows:
+        cells = table.add_row().cells
+        for i, v in enumerate(row):
+            cells[i].text = str(v)
+    doc.save(str(path))
 
-    (case_dir / "README.md").write_text(
-        "# 健康提交示例\n\n"
-        "## 项目概述\n"
-        "这是一个健康的提交包示例，用于测试预检 Agent 的基准集。\n\n"
-        "## 运行方法\n"
-        "```bash\n"
-        "pip install -r requirements.txt\n"
-        "python src/main.py\n"
-        "```\n\n"
-        "## 目录结构\n"
-        "- `src/` - 源代码\n"
-        "- `report/` - 实验报告\n", encoding="utf-8")
 
-    (case_dir / "requirements.txt").write_text("pytest>=8.0\n", encoding="utf-8")
+# ---------- 真实作业的素材 ----------
+
+def _readme() -> str:
+    return f"""# 校园图书借阅数据分析工具
+
+## 项目简介
+
+本工具读取图书馆导出的借阅流水 CSV，统计借阅热度、滞纳金与读者活跃度，
+并生成一份可直接提交的 Markdown 分析报告。项目为《程序设计基础》课程设计，
+作者 {STUDENT_NAME}（{STUDENT_ID}）。
+
+## 功能
+
+- 读取 `data/borrow.csv`，自动识别编码（UTF-8 / GBK）
+- 统计每本书的借阅次数、平均借阅天数
+- 计算滞纳金（按每天 0.2 元、上限 20 元）
+- 输出 Top10 热门图书与低活跃读者名单
+- 生成 `report.md`
+
+## 目录结构
+
+```
+src/            源代码
+  main.py       入口：解析参数、串起流程
+  loader.py     读 CSV、清洗字段
+  analyzer.py   统计与滞纳金计算
+  config.py     常量与路径配置
+data/           示例数据
+report/         课程报告
+docs/           开发日志与调试记录
+```
+
+## 环境要求
+
+- Python 3.10+
+- 依赖见 `requirements.txt`
+
+## 运行方法
+
+```bash
+pip install -r requirements.txt
+python src/main.py --input data/borrow.csv --top 10
+```
+
+输出示例：
+
+```
+共读取 1280 条记录，覆盖 96 位读者
+Top1 《算法导论》 借阅 37 次
+滞纳金合计 246.40 元
+```
+
+## 数据说明
+
+`data/borrow.csv` 字段：`book_id, book_name, reader_id, borrow_date, return_date`。
+日期格式 `YYYY-MM-DD`，未归还记录的 `return_date` 为空。
+
+## 常见问题
+
+- **中文乱码**：Excel 另存为 CSV 时默认 GBK，`loader.py` 已做兼容。
+- **滞纳金为 0**：检查 `return_date` 是否为空，未归还不计滞纳金。
+"""
+
+
+def _code_files() -> dict:
+    return {
+        "src/config.py": '''"""全局常量与路径配置。"""
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+FINE_PER_DAY = 0.2      # 每天滞纳金（元）
+FINE_CAP = 20.0         # 单笔滞纳金上限（元）
+FREE_DAYS = 30          # 免费借阅天数
+
+
+def ensure_dirs() -> None:
+    """确保输出目录存在。"""
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+''',
+        "src/loader.py": '''"""读取并清洗借阅流水。"""
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import Any
+
+FIELDS = ("book_id", "book_name", "reader_id", "borrow_date", "return_date")
+
+
+def read_rows(path: Path) -> list[dict[str, Any]]:
+    """读取 CSV，自动兼容 UTF-8 / GBK。"""
+    for encoding in ("utf-8-sig", "gbk"):
+        try:
+            with path.open(encoding=encoding, newline="") as f:
+                rows = list(csv.DictReader(f))
+            if rows:
+                return [_clean(r) for r in rows]
+        except UnicodeDecodeError:
+            continue
+    raise ValueError(f"无法解码 CSV：{path}")
+
+
+def _clean(row: dict[str, Any]) -> dict[str, Any]:
+    """去掉首尾空白，空字符串转 None。"""
+    out: dict[str, Any] = {}
+    for key in FIELDS:
+        value = (row.get(key) or "").strip()
+        out[key] = value or None
+    return out
+
+
+def validate(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """丢弃缺少关键字段的脏行。"""
+    return [r for r in rows if r.get("book_name") and r.get("borrow_date")]
+''',
+        "src/analyzer.py": '''"""统计与滞纳金计算。"""
+from __future__ import annotations
+
+from collections import Counter
+from datetime import date, datetime
+from typing import Any
+
+from config import FINE_CAP, FINE_PER_DAY, FREE_DAYS
+
+
+def parse_date(text: str | None) -> date | None:
+    if not text:
+        return None
+    return datetime.strptime(text, "%Y-%m-%d").date()
+
+
+def fine_of(row: dict[str, Any], today: date | None = None) -> float:
+    """按归还日期计算滞纳金，未归还按今天算。"""
+    borrow = parse_date(row.get("borrow_date"))
+    if borrow is None:
+        return 0.0
+    end = parse_date(row.get("return_date")) or (today or date.today())
+    overdue = (end - borrow).days - FREE_DAYS
+    if overdue <= 0:
+        return 0.0
+    return round(min(overdue * FINE_PER_DAY, FINE_CAP), 2)
+
+
+def top_books(rows: list[dict[str, Any]], top: int = 10) -> list[tuple[str, int]]:
+    counter = Counter(r["book_name"] for r in rows if r.get("book_name"))
+    return counter.most_common(top)
+
+
+def reader_activity(rows: list[dict[str, Any]]) -> dict[str, int]:
+    counter: Counter[str] = Counter()
+    for row in rows:
+        if row.get("reader_id"):
+            counter[row["reader_id"]] += 1
+    return dict(counter)
+
+
+def total_fine(rows: list[dict[str, Any]]) -> float:
+    return round(sum(fine_of(r) for r in rows), 2)
+''',
+        "src/main.py": '''"""入口：解析参数、串起读取-分析-输出流程。"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from analyzer import fine_of, reader_activity, top_books, total_fine
+from config import DATA_DIR
+from loader import read_rows, validate
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="校园图书借阅数据分析")
+    parser.add_argument("--input", type=Path, default=DATA_DIR / "borrow.csv")
+    parser.add_argument("--top", type=int, default=10)
+    parser.add_argument("--output", type=Path, default=Path("report.md"))
+    return parser
+
+
+def render(rows, top: int) -> str:
+    lines = [f"共读取 {len(rows)} 条记录"]
+    for rank, (name, count) in enumerate(top_books(rows, top), 1):
+        lines.append(f"Top{rank} 《{name}》 借阅 {count} 次")
+    lines.append(f"滞纳金合计 {total_fine(rows):.2f} 元")
+    active = reader_activity(rows)
+    if active:
+        busiest = max(active, key=active.get)
+        lines.append(f"最活跃读者 {busiest}，借阅 {active[busiest]} 次")
+    return "\\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if not args.input.exists():
+        print(f"找不到输入文件：{args.input}", file=sys.stderr)
+        return 2
+    rows = validate(read_rows(args.input))
+    text = render(rows, args.top)
+    args.output.write_text(text + "\\n", encoding="utf-8")
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+''',
+        "src/utils.py": '''"""小工具：格式化与路径。"""
+from pathlib import Path
+
+
+def human_size(num: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024:
+            return f"{num:.1f}{unit}"
+        num /= 1024
+    return f"{num:.1f}TB"
+
+
+def ensure_parent(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+''',
+        "data/borrow.csv": (
+            "book_id,book_name,reader_id,borrow_date,return_date\n"
+            "B001,算法导论,R001,2026-09-01,2026-10-20\n"
+            "B002,深入理解计算机系统,R002,2026-09-03,2026-09-20\n"
+            "B001,算法导论,R003,2026-09-07,\n"
+            "B003,Python编程,R001,2026-09-11,2026-10-25\n"
+        ),
+    }
+
+
+def _report_sections() -> list:
+    return [
+        (1, "一、实验目的"),
+        (0, "掌握 CSV 文件的读取与清洗方法，理解基于字典的批量数据处理流程；"
+            "练习把统计逻辑拆分为独立模块，并通过命令行参数控制程序行为；"
+            "最终形成一个可以重复运行、结果稳定的数据分析小工具。同时练习用 argparse 组织命令行接口，体会「配置与逻辑分离」对后续维护的好处。"),
+        (1, "二、实验原理"),
+        (0, "程序采用「读取—清洗—统计—输出」四段式结构。读取阶段用 csv.DictReader 把每行转为字典，"
+            "并尝试 UTF-8 与 GBK 两种编码；清洗阶段丢弃缺少书名或借阅日期的脏行；"
+            "统计阶段用 collections.Counter 计数，用日期差计算逾期天数；"
+            "输出阶段按模板拼接文本并写入文件，便于课程报告引用。清洗与统计分离后，analyzer 不再直接依赖文件系统，可以用构造的字典列表单独验证边界情况；模块之间只通过普通 Python 对象传递数据，避免全局状态。"),
+        (1, "三、实现过程"),
+        (2, "3.1 数据读取"),
+        (0, "loader.py 中 read_rows 依次尝试 utf-8-sig 与 gbk 解码，避免 Excel 导出导致的中文乱码；"
+            "_clean 统一去空白并把空串转 None，防止后续计算出现类型错误。"),
+        (2, "3.2 统计与滞纳金"),
+        (0, "analyzer.py 里 fine_of 先算借阅天数，扣除 30 天免费期后按每天 0.2 元累加，"
+            "并用 min(金额, 20) 封顶；top_books 返回 Counter 的前 N 项；"
+            "reader_activity 统计每位读者的借阅次数。"),
+        (2, "3.3 入口与参数"),
+        (0, "main.py 用 argparse 提供 --input、--top、--output 三个参数，"
+            "把各模块串起来；文件不存在时返回码 2，正常结束返回 0。render 函数把结果拼成多行文本，既打印到终端，也写入 report.md，方便直接贴进课程报告。"),
+        (1, "四、结果分析"),
+        (0, "使用 data/borrow.csv 的 4 条样例运行，输出如下：共读取 4 条记录，"
+            "《算法导论》借阅 2 次居首，滞纳金合计 4.00 元，最活跃读者 R001 借阅 2 次。"
+            "把样例扩充到 1280 条后，程序耗时约 0.06 秒，内存占用低于 30 MB，"
+            "结果与手工核对一致。另外单独测试了 return_date 为空的 3 条记录：程序按当天计算逾期天数，滞纳金未出现负值；把样例中的书名改成带空格的形式后，计数结果仍然正确。"),
+        (1, "五、总结"),
+        (0, "本次实验把「读文件」这件小事拆成了四个职责清晰的模块，"
+            "体会到边界划分对可测试性的影响：loader 只负责解码与清洗，analyzer 只做纯计算，"
+            "因此后者可以脱离文件系统单独验证。不足是尚未支持按月份分组统计，"
+            "后续计划补上时间维度并加单元测试；另外想把统计结果直接写进 docx 模板，减少手工复制。"),
+    ]
+
+
+def _docs(case_dir: Path) -> None:
+    docs = case_dir / "docs"
+    docs.mkdir()
+    (docs / "06-开发日志.md").write_text(
+        "# 开发日志\n\n"
+        "## Day 1\n- 搭目录、写 README、确定 CSV 字段。\n"
+        "## Day 2\n- 实现 loader 与 analyzer，用 4 条样例跑通。\n"
+        "## Day 3\n- 补 argparse、写报告初稿，修中文乱码。\n",
+        encoding="utf-8")
+    (docs / "07-调试记录.md").write_text(
+        "# 调试记录\n\n"
+        "| 现象 | 定位 | 修复 |\n|---|---|---|\n"
+        "| Excel 导出 CSV 后中文乱码 | 默认 GBK 编码 | 依次尝试 utf-8-sig / gbk |\n"
+        "| 未归还记录算出负滞纳金 | return_date 为空 | 用 today 兜底 |\n"
+        "| 空行导致 KeyError | 缺 book_name | validate 过滤脏行 |\n",
+        encoding="utf-8")
+
+
+# ---------- 各种 case ----------
+
+def make_healthy(case_dir: Path) -> None:
+    """完整、规范的提交包。"""
+    for rel, content in _code_files().items():
+        path = case_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    (case_dir / "README.md").write_text(_readme(), encoding="utf-8")
+    (case_dir / "requirements.txt").write_text(
+        "python-docx>=1.1\npytest>=8.0\npyyaml>=6.0\n", encoding="utf-8")
 
     (case_dir / "report").mkdir()
-    _make_docx(
-        case_dir / "report" / "202530224014_杨陈宏_实验报告.docx",
-        sections=[
-            (1, "实验目的"),
-            (0, "验证预检 Agent 对健康提交包的识别能力。"),
-            (1, "实验原理"),
-            (0, "规则引擎 + LLM 双通道检查，确定性规则处理文件结构，LLM 判断文档内容。"),
-            (1, "实现过程"),
-            (0, "开发了 8 个 MCP 工具，覆盖解包、读文件、解析文档、代码检查等场景。"),
-            (1, "结果分析"),
-            (0, "健康包在 benchmark 中零误报，所有规则通过。"),
-            (1, "总结"),
-            (0, "基准集设计完成，可以作为预检 Agent 的回归测试用例。"),
-        ]
-    )
+    report = case_dir / "report" / f"{STUDENT_ID}_{STUDENT_NAME}_实验报告.docx"
+    _make_docx(report, _report_sections())
+    _add_table(report, ["模块", "行数", "职责"],
+               [["loader.py", "34", "读取与清洗"], ["analyzer.py", "41", "统计计算"],
+                ["main.py", "46", "参数与流程"]])
 
-    # docs/ 过程文档（老师硬性要求，缺了要扣分）
-    (case_dir / "docs").mkdir()
-    (case_dir / "docs" / "06-开发日志.md").write_text(
-        "# 开发日志\n\n## Day 1\n- 建仓、定规则、造基准包。\n", encoding="utf-8")
+    _docs(case_dir)
 
 
-def make_case_01(case_dir):
-    """轻度缺陷：缺 README、报告缺 3 个章节、requirements 空、文件名无学号"""
-    (case_dir / "src").mkdir()
-    (case_dir / "src" / "main.py").write_text("print('hello')\n", encoding="utf-8")
+def _replace_report(case_dir: Path, sections, name=None) -> None:
+    report_dir = case_dir / "report"
+    for old in report_dir.glob("*.docx"):
+        old.unlink()
+    _make_docx(report_dir / (name or f"{STUDENT_ID}_{STUDENT_NAME}_实验报告.docx"), sections)
+
+
+def make_case_01(case_dir: Path) -> None:
+    """轻度：漏交 README、依赖清单空着、报告文件名忘带学号、报告少写两章。"""
+    make_healthy(case_dir)
+    (case_dir / "README.md").unlink()
     (case_dir / "requirements.txt").write_text("", encoding="utf-8")
 
-    _make_docx(
-        case_dir / "报告.docx",  # 文件名没学号
-        sections=[
-            (1, "实验目的"),
-            (0, "测试用。"),
-        ]  # 缺：实验原理 / 实现过程 / 结果分析 / 总结
-    )
+    s = _report_sections()
+    kept = []
+    skip = False
+    for level, text in s:
+        if text.startswith(("二、实验原理", "三、实现过程")):
+            skip = True
+            continue
+        if level == 1 and skip:
+            skip = False
+        if not skip:
+            kept.append((level, text))
+    _replace_report(case_dir, kept, name="实验报告.docx")
 
 
-def make_case_02(case_dir):
-    """中度缺陷：语法错 + 缺章节 + 空 requirements + 拼写错"""
-    (case_dir / "src").mkdir()
-    # 语法错：def broken() 缺冒号
-    (case_dir / "src" / "main.py").write_text(
-        "def broken()\n    return 42\n", encoding="utf-8")
-    # 运行时拼写错（py_compile 通过，但模块级执行会 AttributeError）
-    (case_dir / "src" / "utils.py").write_text(
-        "import os\nprint(os.path.joing('a','b'))\n", encoding="utf-8")
+def make_case_02(case_dir: Path) -> None:
+    """中度：README 只写一句、依赖清单空、源码有语法错误与拼写错误、报告少两章。"""
+    make_healthy(case_dir)
 
-    (case_dir / "README.md").write_text("一行说明\n", encoding="utf-8")  # 缺运行方法
+    (case_dir / "README.md").write_text("课程设计作业，详见报告。\n", encoding="utf-8")
     (case_dir / "requirements.txt").write_text("", encoding="utf-8")
 
-    (case_dir / "report").mkdir()
-    _make_docx(
-        case_dir / "report" / "202530224014_杨陈宏_期中报告.docx",
-        sections=[
-            (1, "实验目的"),
-            (0, "xxx"),
-            (1, "实现过程"),
-            (0, "xxx"),
-        ]  # 缺：实验原理 / 结果分析 / 总结
-    )
+    main = case_dir / "src" / "main.py"
+    text = main.read_text(encoding="utf-8")
+    main.write_text(text.replace(
+        "def build_parser() -> argparse.ArgumentParser:",
+        "def build_parser() -> argparse.ArgumentParser\n    parser = argparse.ArgumentParser()"), encoding="utf-8")
+
+    utils = case_dir / "src" / "utils.py"
+    utils.write_text(
+        utils.read_text(encoding="utf-8")
+        + "\nimport os\nprint(os.path.joing('data', 'borrow.csv'))\n",
+        encoding="utf-8")
+
+    s = _report_sections()
+    kept = []
+    skip = False
+    for level, text in s:
+        if text.startswith(("二、实验原理", "四、结果分析", "五、总结")):
+            skip = True
+            continue
+        if level == 1 and skip:
+            skip = False
+        if not skip:
+            kept.append((level, text))
+    _replace_report(case_dir, kept)
+
+    shutil.rmtree(case_dir / "docs")
 
 
-def make_case_03(case_dir):
-    """重度缺陷：多文件缺失 + 命名混乱 + 语法错"""
-    (case_dir / "code").mkdir()  # 目录名是 code 不是 src
-    (case_dir / "code" / "app.py").write_text("print('hi'\n", encoding="utf-8")  # 语法错
-    # 缺 README、缺 requirements.txt
-    _make_docx(
-        case_dir / "MyProject_FINAL_v2.zip_真的最终版.docx",  # 文件名混乱，无学号
-        sections=[
-            (1, "说明"),
-            (0, "这是报告"),
-        ]  # 缺所有 5 个章节
-    )
+def make_case_03(case_dir: Path) -> None:
+    """重度：目录名不规范、无 README、无依赖清单、语法错误、报告只有两章。"""
+    make_healthy(case_dir)
+    (case_dir / "src").rename(case_dir / "code")
+    (case_dir / "README.md").unlink()
+    (case_dir / "requirements.txt").unlink()
+    shutil.rmtree(case_dir / "docs")
+
+    app = case_dir / "code" / "main.py"
+    app.write_text(app.read_text(encoding="utf-8") + "\nprint('done'\n", encoding="utf-8")
+
+    _replace_report(case_dir, [
+        (1, "一、实验内容"),
+        (0, "本部分记录本次作业的完成情况：程序可以读取数据并输出统计结果，"
+            "界面清晰，运行稳定，各项功能均按课程要求完成。"),
+        (1, "二、总结"),
+        (0, "通过本次作业熟悉了文件读写与字典处理，后续会把统计维度做得更细。"),
+    ], name="作业最终版(修改).docx")
 
 
-def make_case_04(case_dir):
-    """真实结构：整个项目套一层「学号_姓名_作业」目录 —— 不应该因此产生任何误报。
-
-    这是最容易翻车的场景：不解包下钻的话，README/requirements 全部"不存在"。
-    """
-    inner = case_dir / "202530224014_杨陈宏_作业"
+def make_case_04(case_dir: Path) -> None:
+    """真实结构：整体套一层「学号_姓名_作业」目录，不应因此产生误报。"""
+    inner = case_dir / f"{STUDENT_ID}_{STUDENT_NAME}_课程设计"
     inner.mkdir()
     make_healthy(inner)
 
 
-
-def _replace_report(case_dir, sections, name="202530224014_杨陈宏_实验报告.docx"):
-    """把 healthy 的报告换掉（保留 report/ 目录结构）。"""
-    report_dir = case_dir / "report"
-    for old in report_dir.glob("*.docx"):
-        old.unlink()
-    _make_docx(report_dir / name, sections)
-
-
-def make_case_05(case_dir):
-    """结构齐全，但报告是空壳：只写了标题，正文 < 100 字。"""
+def make_case_05(case_dir: Path) -> None:
+    """交了个壳：报告只有封面标题和一句"完成了"。"""
     make_healthy(case_dir)
-    _replace_report(case_dir, [(1, "报告")])
+    _replace_report(case_dir, [
+        (1, "实验报告"),
+        (0, "本次实验已按要求完成。"),
+    ])
 
 
-def make_case_06(case_dir):
-    """内容好、结构差：报告五章齐全，但源码在 code/、无 requirements、无 docs/。"""
+def make_case_06(case_dir: Path) -> None:
+    """内容好、结构差：报告完整，但源码在 code/、无依赖清单、无 docs。"""
     make_healthy(case_dir)
     (case_dir / "src").rename(case_dir / "code")
     (case_dir / "requirements.txt").unlink()
     shutil.rmtree(case_dir / "docs")
 
 
-def make_case_07(case_dir):
-    """其余合规，但代码里硬编码了密钥和 Windows 绝对路径。"""
+def make_case_07(case_dir: Path) -> None:
+    """其余合规，但代码里硬编码了密钥和绝对路径。"""
     make_healthy(case_dir)
-    main = case_dir / "src" / "main.py"
-    main.write_text(
-        main.read_text(encoding="utf-8")
-        + "\nAPI_KEY = \"sk-abcdefghijklmnopqrstuvwxyz\"\n"
-        + "DATA = \"C:\\\\data\\\\input.csv\"\n",
+    cfg = case_dir / "src" / "config.py"
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8")
+        + '\nAPI_KEY = "sk-abcdefghijklmnopqrstuvwxyz"\n'
+        + 'DATA = "C:\\\\data\\\\borrow.csv"\n',
         encoding="utf-8")
 
 
-def make_case_08(case_dir):
-    """其余合规，但包里有缓存文件、且存在一个 GBK 编码的源码文件。"""
+def make_case_08(case_dir: Path) -> None:
+    """其余合规，但包里有缓存文件、且有一份 GBK 编码的源码。"""
     make_healthy(case_dir)
     cache = case_dir / "__pycache__"
     cache.mkdir()
     (cache / "main.cpython-313.pyc").write_bytes(b"\x00\x01\x02")
-    (case_dir / "src" / "gbk_notes.py").write_bytes("# 中文注释\nprint(1)\n".encode("gbk"))
+    (case_dir / "src" / "notes.py").write_bytes("# 中文注释\nprint(1)\n".encode("gbk"))
 
 
-def make_case_09(case_dir):
+def make_case_09(case_dir: Path) -> None:
     """其余合规，但包里嵌了一个没解压的 assets.zip。"""
     make_healthy(case_dir)
     with zipfile.ZipFile(case_dir / "assets.zip", "w") as zf:
         zf.writestr("data.txt", "hello")
 
 
-def make_case_10(case_dir):
-    """命名混乱 + 目录不规范：报告无学号、源码在 code/。"""
+def make_case_10(case_dir: Path) -> None:
+    """命名混乱：报告没带学号、源码在 code/。"""
     make_healthy(case_dir)
     (case_dir / "src").rename(case_dir / "code")
-    body = "这一段是正文，用来保证报告超过 100 字，避免触发 R20。"
-    _replace_report(
-        case_dir,
-        [(1, "实验目的"), (0, body), (1, "实验原理"), (0, body),
-         (1, "实现过程"), (0, body), (1, "结果分析"), (0, body),
-         (1, "总结"), (0, body)],
-        name="报告.docx",
-    )
+    _replace_report(case_dir, _report_sections(), name="实验报告.docx")
 
 
-def make_case_11(case_dir):
-    """README 缺概述 + 缺 docs/ + 源码没有入口。"""
+def make_case_11(case_dir: Path) -> None:
+    """README 缺概述、无 docs、入口文件忘了 main()。"""
     make_healthy(case_dir)
     (case_dir / "README.md").write_text(
-        "# 作业\n\n## 运行方法\n```bash\npython src/main.py\n```\n", encoding="utf-8")
+        "# 图书借阅统计\n\n## 运行方法\n\n```bash\npython src/main.py\n```\n", encoding="utf-8")
     shutil.rmtree(case_dir / "docs")
-    (case_dir / "src" / "main.py").write_text("print('run')\n", encoding="utf-8")
+    (case_dir / "src" / "main.py").write_text(
+        "print('run main')\n", encoding="utf-8")
 
 
-
-def make_case_12(case_dir):
-    """结构全过、报告却是空壳：没有章节标题，正文是 140 字废话（≥100 字，R20 不报）。
-
-    这个 case 是给 fast 路由准备的「陷阱」：确定性 19 条全过，
-    但语义层该报 R07–R10 —— 用来暴露「全过就跳过 LLM」的风险。
-    """
+def make_case_12(case_dir: Path) -> None:
+    """结构全过、报告却是长篇废话：没有章节标题，900 字散文。"""
     make_healthy(case_dir)
-    filler = "本项目按照课程要求完成了相应的工作内容，代码结构清晰，运行过程稳定，各项指标均达到预期水平。" * 4
+    filler = (
+        "本项目按照课程要求完成了相应的工作内容，代码结构清晰，运行过程稳定，各项指标均达到预期水平。"
+        "在开发过程中，我先把需求拆成若干小问题，再逐个确认输入输出，最后把结果整理成文本。"
+    ) * 6
     _replace_report(case_dir, [(0, filler)])
 
 
-def pack(case_dir, zip_path):
+def pack(case_dir: Path, zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in case_dir.rglob("*"):
             if f.is_file():
-                zf.write(f, f.relative_to(case_dir))
+                zf.write(f, f.relative_to(case_dir).as_posix())
 
 
 # ---------- 自检 ----------
 
-def verify_healthy_package(zip_path):
-    """解压 healthy 包，验证 docx 能被 python-docx 打开、py 能被 ast 解析"""
+def verify_healthy_package(zip_path: Path) -> None:
     from docx import Document
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
+    with zipfile.ZipFile(zip_path) as zf:
         names = set(zf.namelist())
-
         assert any("README" in n for n in names), "README.md 缺失"
-
         py_names = [n for n in names if n.endswith(".py")]
         assert py_names, "没找到 .py 文件"
         for py_name in py_names:
             ast.parse(zf.read(py_name).decode("utf-8"), filename=py_name)
-
         docx_names = [n for n in names if n.endswith(".docx")]
         assert docx_names, "没找到 .docx 文件"
-        ok = False
-        for dn in docx_names:
-            try:
-                Document(io.BytesIO(zf.read(dn)))
-                ok = True
-                break
-            except Exception as e:  # noqa: BLE001
-                print(f"  [WARN] {dn} 打开失败: {e}")
-        assert ok, f"所有 .docx 都打不开: {docx_names}"
-
+        doc = Document(io.BytesIO(zf.read(docx_names[0])))
+        chars = sum(len(p.text.strip()) for p in doc.paragraphs)
+        assert chars > 1000, f"健康包报告太短：{chars} 字"
         readme = next(n for n in names if "README" in n)
-        readme_text = zf.read(readme).decode("utf-8").lower()
-        assert "运行" in readme_text or "run" in readme_text, "README 缺运行方法关键词"
+        text = zf.read(readme).decode("utf-8").lower()
+        assert "运行" in text or "run" in text
+    print(f"  [OK] healthy 自检通过（报告 {chars} 字）")
 
-    print("  [OK] healthy_submission.zip 自检通过")
 
-
-def require_truth(case_name):
-    """truth 是唯一真源：zip 生成了但缺 truth，直接失败，避免基准集悄悄不完整。"""
+def require_truth(case_name: str) -> None:
     p = CASES_DIR / f"{case_name}-truth.yaml"
     if not p.exists():
-        sys.exit(f"[FAIL] 缺少 {p.name}：真值以 YAML 为唯一真源，请先补齐再生成基准包。")
+        sys.exit(f"[FAIL] 缺少 {p.name}：真值以 YAML 为唯一真源，请先补齐。")
 
 
 # ---------- 主流程 ----------
 
-def build(case_name, maker, zip_name):
+def build(case_name: str, maker, zip_name: str) -> None:
     print(f"生成 {zip_name} ...")
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp) / case_name
@@ -300,7 +578,7 @@ def build(case_name, maker, zip_name):
     require_truth(case_name)
 
 
-def main():
+def main() -> None:
     CASES_DIR.mkdir(parents=True, exist_ok=True)
 
     build("healthy", make_healthy, "healthy_submission.zip")
@@ -323,7 +601,7 @@ def main():
 
     print("\n基准集生成完毕：")
     for f in sorted(CASES_DIR.iterdir()):
-        print(f"  {f.name:35s} {f.stat().st_size:>6} bytes")
+        print(f"  {f.name:35s} {f.stat().st_size:>7} bytes")
 
 
 if __name__ == "__main__":

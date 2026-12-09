@@ -54,7 +54,7 @@ def test_healthy_has_zero_violations(engine):
 
 def test_case01_core_defects(engine):
     bad, _, _ = _violated(engine, "case-01_mild.zip")
-    assert {"R01", "R03", "R06", "R20", "R21"} <= bad
+    assert {"R01", "R03", "R06"} <= bad  # R08/R09 是语义规则，确定性层不判
 
 
 def test_nested_dir_no_false_positive(engine):
@@ -71,10 +71,12 @@ def test_readme_missing_skips_dependent_rules(engine):
     assert findings["R22"].status == "skipped"
 
 
-def test_syntax_error_skips_entrypoint(engine):
-    """语法错误由 R11 报告，R23 应跳过而不是再报一次。"""
-    with open_submission(CASES / "case-03_severe.zip") as (root, _):
-        findings = {f.rule_id: f for f in engine.run(root)}
+def test_syntax_error_skips_entrypoint(engine, tmp_path):
+    """包里只剩一个语法错误的 .py 时，R23 应跳过而不是重复报。"""
+    pkg = tmp_path / "pkg"
+    (pkg / "src").mkdir(parents=True)
+    (pkg / "src" / "bad.py").write_text("def broken(\n", encoding="utf-8")
+    findings = {f.rule_id: f for f in engine.run(pkg)}
     assert findings["R11"].status == "violated"
     assert findings["R23"].status == "skipped"
 
