@@ -1,0 +1,5 @@
+case: case-16
+zip: case-16_synonym.zip
+description: 对抗样本 · 章节名全是同义词（研究缘起/文献回顾/研究设计/发现与讨论）—— 内容齐全，不应报缺陷
+expected_defect_count: 0
+defects: []

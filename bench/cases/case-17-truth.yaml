@@ -1,0 +1,13 @@
+case: case-17
+zip: case-17_table_only.zip
+description: 对抗样本 · 报告只有表格，正文不足 100 字，只有「实验结果」一章
+expected_defect_count: 4
+defects:
+- rule: R07
+  desc: 报告没有「实验目的」章节，只有实验结果
+- rule: R08
+  desc: 报告没有「实验原理」章节
+- rule: R09
+  desc: 报告没有「实现过程」章节
+- rule: R20
+  desc: 报告正文不足 100 字（只有「见下表」）

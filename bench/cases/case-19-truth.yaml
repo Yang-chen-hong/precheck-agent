@@ -1,0 +1,9 @@
+case: case-19
+zip: case-19_big_code.zip
+description: 对抗样本 · 代码规模很大（新增 120 个函数的模块），但 README 只有一行
+expected_defect_count: 2
+defects:
+- rule: R02
+  desc: README 只有一句「课程设计代码」，无运行方法
+- rule: R22
+  desc: README 无项目概述

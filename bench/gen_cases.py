@@ -579,6 +579,70 @@ def make_case_15(case_dir: Path) -> None:
         zf.writestr("demand.csv", "station,demand\nA,12\nB,7\n")
 
 
+def make_case_16(case_dir: Path) -> None:
+    """对抗样本：章节名全用同义词（研究缘起/文献回顾/研究设计/发现与讨论）。
+
+    语义上四类章节都在，但关键词匹配一个都不中 —— 考"同义词泛化"。
+    """
+    make_healthy(case_dir)
+    body = ("本研究围绕校园图书借阅数据展开：先说明选题背景与目标，再回顾相关研究，"
+            "接着交代数据来源与处理方法，最后给出主要发现与讨论。")
+    _replace_report(case_dir, [
+        (1, "研究缘起"), (0, body),
+        (1, "文献回顾"), (0, body),
+        (1, "研究设计"), (0, body),
+        (1, "发现与讨论"), (0, body),
+    ])
+
+
+def make_case_17(case_dir: Path) -> None:
+    """对抗样本：报告以表格和数字为主，几乎没有正文。
+
+    章节只有"实验结果"，其余三章缺失；正文不足 100 字。
+    """
+    make_healthy(case_dir)
+    report_dir = case_dir / "report"
+    for old in report_dir.glob("*.docx"):
+        old.unlink()
+    path = report_dir / f"{STUDENT_ID}_{STUDENT_NAME}_实验报告.docx"
+    _make_docx(path, [(1, "实验结果"), (0, "见下表。")])
+    _add_table(path, ["样本", "借阅量", "滞纳金"], [[f"样本{i}", i * 3, round(i * 0.6, 1)] for i in range(1, 21)])
+
+
+def make_case_18(case_dir: Path) -> None:
+    """对抗样本：中英混排，章节标题全用英文（Introduction/Method/Results/Conclusion）。"""
+    make_healthy(case_dir)
+    body = "本实验读取借阅流水并统计热门图书，使用 Python 实现，结果与手工核对一致。"
+    _replace_report(case_dir, [
+        (1, "Introduction"), (0, body),
+        (1, "Method"), (0, body),
+        (1, "Results"), (0, body),
+        (1, "Conclusion"), (0, body),
+    ])
+
+
+def make_case_19(case_dir: Path) -> None:
+    """对抗样本：代码规模很大（多出一个 120 函数的模块），但 README 只有一行。"""
+    make_healthy(case_dir)
+    (case_dir / "README.md").write_text("课程设计代码。\n", encoding="utf-8")
+    lines = ['"""特征计算模块（示例）。"""', "from __future__ import annotations", ""]
+    for i in range(120):
+        lines += [f"def feature_{i}(x: float) -> float:", f"    return x * {i} + 1", ""]
+    (case_dir / "src" / "features.py").write_text("\n".join(lines), encoding="utf-8")
+
+
+def make_case_20(case_dir: Path) -> None:
+    """对抗样本：初稿与终稿都交了，终稿缺「结论」。
+
+    考"多份报告时该判哪一份"——当前实现会把所有 docx 的标题合并，可能被初稿蒙混过关。
+    """
+    make_healthy(case_dir)
+    report_dir = case_dir / "report"
+    _replace_report(case_dir, _report_sections()[:-2],
+                    name=f"{STUDENT_ID}_{STUDENT_NAME}_终稿.docx")
+    _make_docx(report_dir / f"{STUDENT_ID}_{STUDENT_NAME}_初稿.docx", _report_sections())
+
+
 def pack(case_dir: Path, zip_path: Path) -> None:
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for f in case_dir.rglob("*"):
@@ -646,6 +710,11 @@ def main() -> None:
     build("case-13", make_case_13, "case-13_law.zip")
     build("case-14", make_case_14, "case-14_english.zip")
     build("case-15", make_case_15, "case-15_math.zip")
+    build("case-16", make_case_16, "case-16_synonym.zip")
+    build("case-17", make_case_17, "case-17_table_only.zip")
+    build("case-18", make_case_18, "case-18_english_headings.zip")
+    build("case-19", make_case_19, "case-19_big_code.zip")
+    build("case-20", make_case_20, "case-20_two_reports.zip")
 
     if "--verify" in sys.argv:
         print("\n=== 自检 healthy 包 ===")

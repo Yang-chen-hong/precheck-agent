@@ -1,0 +1,7 @@
+case: case-20
+zip: case-20_two_reports.zip
+description: 对抗样本 · 初稿与终稿都交了，终稿缺「结论」（考多份报告时判哪一份）
+expected_defect_count: 1
+defects:
+- rule: R10
+  desc: 终稿缺「结论」，初稿有 —— 应判缺陷
