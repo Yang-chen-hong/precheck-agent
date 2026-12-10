@@ -370,9 +370,9 @@ def _facts(session: dict) -> str:
     if len(pkgs) > 1:
         lines.append("本次对话检查过的包（都查过内容）：")
         for p in pkgs:
-            bad = [f for f in (p.get("findings") or []) if f.get("violated")]
-            crit = sum(1 for f in bad if f.get("severity") == "critical")
-            lines.append(f"- {p.get('zip_name')}：未通过 {len(bad)} 条（必须改 {crit} 条）")
+            pbad = [f for f in (p.get("findings") or []) if f.get("violated")]
+            crit = sum(1 for f in pbad if f.get("severity") == "critical")
+            lines.append(f"- {p.get('zip_name')}：未通过 {len(pbad)} 条（必须改 {crit} 条）")
         lines.append(f"当前详细回答的对象：{session.get('zip_name')}")
     for f in bad[:10]:
         sev = SEVERITY_LABEL.get(f.get("severity", ""), "")

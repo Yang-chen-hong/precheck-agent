@@ -383,7 +383,7 @@ def trace(path: Path = typer.Argument(..., help="trace jsonl 路径")) -> None:
 
 @app.command()
 def serve(
-    host: str = typer.Option("127.0.0.1", "--host", help="监听地址"),
+    host: str = typer.Option("0.0.0.0", "--host", help="监听地址；默认局域网可访问（手机同 WiFi 可打开），只想本机用设 127.0.0.1"),
     port: int = typer.Option(8000, "--port", help="监听端口"),
 ) -> None:
     """启动 Web + HTTP API（与 CLI 共用同一条扫描流水线）。"""
