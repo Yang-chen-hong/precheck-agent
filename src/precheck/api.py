@@ -1250,9 +1250,19 @@ document.querySelectorAll('.ltabs button').forEach(b => {
   });
 });
 
+const DEMO_USER = 'potato', DEMO_PASS = '123456';
+
+/* 方便自己测效果：登录页默认填好演示账号，删掉这两行即可恢复空白 */
+function demoFill(){
+  if (LMODE !== 'login') return;
+  if (!$('lu').value) $('lu').value = DEMO_USER;
+  if (!$('lp').value) $('lp').value = DEMO_PASS;
+}
+
 function showLogin(msg){
   $('login').classList.add('on');
   $('lerr').textContent = msg || '';
+  demoFill();
   setTimeout(() => $('lu').focus(), 60);
 }
 function hideLogin(){ $('login').classList.remove('on'); }
@@ -1270,6 +1280,7 @@ function doLogout(msg){
   $('login').classList.add('on');
   $('lerr').textContent = msg || '';
   $('lp').value = '';
+  demoFill();
 }
 
 async function submitAuth(){
