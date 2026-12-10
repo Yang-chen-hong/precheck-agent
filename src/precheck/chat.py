@@ -56,6 +56,12 @@ def _answer_core(session: dict, question: str) -> dict:
             return _priority(session)
         return _verdict(session)
 
+    # 0.5) 对比多份包
+    if len(session.get("packages") or []) > 1 and any(
+        k in q for k in ("哪份", "哪个", "对比", "比较", "谁的问题", "问题少", "问题多")
+    ):
+        return _compare(session)
+
     # 1) 点名某条规则（R02 / r2 / 第 2 条）
     hit = _match_rule(session, q)
     if hit:
@@ -158,6 +164,27 @@ def answer(session: dict, question: str) -> dict:
     if prefix:
         res["text"] = prefix + res["text"]
     return res
+
+
+def _compare(session: dict) -> dict:
+    """对比本次对话里检查过的多份包。"""
+    pkgs = session.get("packages") or []
+    rows = []
+    for p in pkgs:
+        bad = [f for f in (p.get("findings") or []) if f.get("violated")]
+        crit = [f for f in bad if f.get("severity") == "critical"]
+        rows.append((p.get("zip_name", "?"), len(bad), len(crit)))
+    if not rows:
+        return _reply("这次对话里还没有检查过包。")
+
+    lines = ["这次对话里检查过的包："]
+    for name, n, c in rows:
+        lines.append(f"· {name}：未通过 {n} 条（必须改 {c} 条）")
+    best = min(rows, key=lambda r: (r[2], r[1]))
+    worst = max(rows, key=lambda r: (r[2], r[1]))
+    if best[0] != worst[0]:
+        lines.append(f"\n问题最少的是 {best[0]}（必须改 {best[2]} 条、共 {best[1]} 条）；最多的是 {worst[0]}。")
+    return _reply("\n".join(lines), chips=["先改哪个？", "我能交了吗？"])
 
 
 def _reply(text: str, code: str | None = None, chips: list[str] | None = None, source: str = "检索") -> dict:
@@ -339,10 +366,14 @@ def _facts(session: dict) -> str:
     bad = _violated(session)
     lines = [f"当前提交包：{session.get('zip_name', '未知')}"]
     lines.append(f"共检查 {len(session.get('findings', []))} 条要求，未通过 {len(bad)} 条。")
-    others = [p.get("zip_name") for p in (session.get("packages") or [])
-              if p.get("zip_name") and p.get("zip_name") != session.get("zip_name")]
-    if others:
-        lines.append("这次对话里还检查过：" + "、".join(others) + "（问它们时只给文件名层面的事实）")
+    pkgs = session.get("packages") or []
+    if len(pkgs) > 1:
+        lines.append("本次对话检查过的包（都查过内容）：")
+        for p in pkgs:
+            bad = [f for f in (p.get("findings") or []) if f.get("violated")]
+            crit = sum(1 for f in bad if f.get("severity") == "critical")
+            lines.append(f"- {p.get('zip_name')}：未通过 {len(bad)} 条（必须改 {crit} 条）")
+        lines.append(f"当前详细回答的对象：{session.get('zip_name')}")
     for f in bad[:10]:
         sev = SEVERITY_LABEL.get(f.get("severity", ""), "")
         ev = (f.get("evidence") or "")[:60]

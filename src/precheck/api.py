@@ -685,6 +685,20 @@ INDEX_HTML = """<!doctype html>
   .ntask input:focus{border-color:#3c4a5a}
   .ntask .row2{display:flex;gap:8px}
   .ntask .row2 input{flex:1;min-width:0}
+  .ntask .row3{display:flex;gap:8px}
+  .ntask select{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);
+    color:var(--fg);border-radius:8px;padding:7px 8px;font:12px/1.4 inherit;font-family:inherit;cursor:pointer}
+  .chips2{display:flex;gap:6px;flex-wrap:wrap}
+  .chips2 button{background:transparent;border:1px dashed var(--line);color:var(--dim2);
+    border-radius:99px;padding:4px 10px;font-size:11.5px;cursor:pointer;font-family:inherit;transition:.15s}
+  .chips2 button:hover{color:var(--amber);border-color:rgba(255,176,32,.5)}
+  .dstats{display:flex;gap:14px;padding:7px 14px;border-bottom:1px solid var(--line);
+    font-size:11.5px;color:var(--dim2);background:var(--panel)}
+  .dstats b{color:var(--fg);font-weight:700}
+  .dstats .warn b{color:var(--amber)}
+  .msg .tag{display:inline-block;font-size:10px;padding:0 6px;border-radius:99px;
+    background:rgba(76,201,240,.14);color:var(--blue);margin-left:6px;vertical-align:1px}
+  .msg .tag.rep{background:rgba(61,220,151,.14);color:var(--green)}
   .ntask .add{border:0;background:linear-gradient(180deg,#FFC24D,#FFA80A);color:#0B0F14;
     font-weight:700;font-size:13px;padding:8px 13px;border-radius:9px;cursor:pointer;flex:none;font-family:inherit}
   .ntask .add:hover{filter:brightness(1.06)}
@@ -774,12 +788,32 @@ INDEX_HTML = """<!doctype html>
       </div>
       <button class="dclose" id="dClose" title="收起">×</button>
     </div>
+    <div class="dstats" id="dstats"></div>
     <div class="msgs" id="msgs"></div>
     <div class="ntask">
       <input id="tTitle" placeholder="要交什么？例如：交提交包给老师">
+      <div class="chips2">
+        <button data-quick="tonight">今天 20:00</button>
+        <button data-quick="t8">明早 8:00</button>
+        <button data-quick="t20">明天 20:00</button>
+        <button data-quick="p1h">+1 小时</button>
+      </div>
       <div class="row2">
         <input id="tWhen" type="datetime-local">
         <button class="add" id="tAdd">提醒我</button>
+      </div>
+      <div class="row3">
+        <select id="tPre" title="提前多久先喊一次">
+          <option value="0">不提前</option>
+          <option value="10" selected>提前 10 分</option>
+          <option value="30">提前 30 分</option>
+          <option value="60">提前 1 小时</option>
+        </select>
+        <select id="tRep" title="重复">
+          <option value="none">不重复</option>
+          <option value="daily">每天</option>
+          <option value="weekly">每周</option>
+        </select>
       </div>
     </div>
     <div class="dhint">到点会弹系统通知（首次使用请点允许）。手机想看提醒：同一 WiFi 下用手机打开本机 IP 的 8000 端口并允许通知。</div>
@@ -1320,8 +1354,27 @@ function leftText(t){
   return diff <= 0 ? '已超时 ' + human(-diff) : '还有 ' + human(diff);
 }
 
+function statLine(){
+  const now = Date.now();
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const t0 = d0.getTime(), t1 = t0 + 86400e3;
+  const todo = TASKS.filter(t => !t.done).length;
+  const today = TASKS.filter(t => !t.done && t.dueAt >= t0 && t.dueAt < t1).length;
+  const over = TASKS.filter(t => !t.done && now >= t.dueAt).length;
+  const doneWeek = TASKS.filter(t => t.done && (t.doneAt || 0) >= now - 7 * 86400e3).length;
+  let html = '<span>待办 <b>' + todo + '</b></span>';
+  html += '<span' + (today ? ' class="warn"' : '') + '>今日到期 <b>' + today + '</b></span>';
+  html += over
+    ? '<span class="warn">已超时 <b>' + over + '</b></span>'
+    : '<span>本周完成 <b>' + doneWeek + '</b></span>';
+  return html;
+}
+
+const REP_LABEL = { daily: '每天', weekly: '每周' };
+
 function renderTasks(){
   const box = $('msgs');
+  $('dstats').innerHTML = statLine();
   if (!TASKS.length){
     box.innerHTML = '<div class="empty2">还没有提醒。<br>在下面写“交提交包”，选个时间，到点我喊你。</div>';
   } else {
@@ -1329,11 +1382,15 @@ function renderTasks(){
     let html = '';
     list.forEach(t => {
       const late = !t.done && Date.now() >= t.dueAt;
+      let tags = '';
+      if (t.preMin) tags += '<span class="tag">提前' + t.preMin + ' 分</span>';
+      if (t.repeat && t.repeat !== 'none') tags += '<span class="tag rep">' + REP_LABEL[t.repeat] + '</span>';
       html += '<div class="msg' + (t.done ? ' done' : '') + (late ? ' late' : '') + '">' +
-        '<div class="tt">' + esc(t.title) + '</div>' +
+        '<div class="tt">' + esc(t.title) + tags + '</div>' +
         '<div class="due">' + fmtDue(t.dueAt) + ' · ' + leftText(t) + '</div>' +
         '<div class="ops">' +
-          (t.done ? '' : '<button data-done="' + t.id + '">标记完成</button>') +
+          (t.done ? '' : '<button data-done="' + t.id + '">标记完成</button>' +
+                       '<button data-snooze="' + t.id + '">顺延 1 小时</button>') +
           '<button data-del="' + t.id + '">删除</button>' +
         '</div></div>';
     });
@@ -1352,17 +1409,34 @@ function toast(text){
   toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
 }
 
+function notify(title, line){
+  if (window.Notification && Notification.permission === 'granted'){
+    try {
+      new Notification(title, {
+        body: line + ' · 来自提交包预检助手',
+        requireInteraction: false
+      });
+    } catch (e) {}
+  }
+  toast(line);
+}
+
 function fireDue(){
   const now = Date.now();
   let changed = false;
   TASKS.forEach(t => {
-    if (!t.done && !t.notified && now >= t.dueAt){
+    if (t.done) return;
+    if (t.preMin && !t.preNotified && now >= t.dueAt - t.preMin * 60000 && now < t.dueAt){
+      t.preNotified = true;
+      changed = true;
+      const left = Math.max(1, Math.round((t.dueAt - now) / 60000));
+      notify('⏳ 还有 ' + left + ' 分钟：' + t.title, '⏳ 还有 ' + left + ' 分钟：' + t.title);
+      return;
+    }
+    if (!t.notified && now >= t.dueAt){
       t.notified = true;
       changed = true;
-      if (window.Notification && Notification.permission === 'granted'){
-        try { new Notification('该交了：' + t.title, { body: fmtDue(t.dueAt) + ' · 小预提醒你' }); } catch (e) {}
-      }
-      toast('⏰ 该交了：' + t.title);
+      notify('⏰ 该交了：' + t.title, '⏰ 该交了：' + t.title);
     }
   });
   if (changed) saveTasks();
@@ -1374,7 +1448,13 @@ function addTask(){
   if (!title){ $('tTitle').focus(); return; }
   const ts = when ? new Date(when).getTime() : Date.now() + 3600e3;
   if (isNaN(ts)){ toast('时间格式不对'); return; }
-  TASKS.push({ id: Math.random().toString(36).slice(2, 8), title: title, dueAt: ts, done: false, notified: false });
+  const preMin = Number($('tPre').value) || 0;
+  const repeat = $('tRep').value || 'none';
+  TASKS.push({
+    id: Math.random().toString(36).slice(2, 8), title: title, dueAt: ts,
+    done: false, notified: false, preNotified: false,
+    preMin: preMin, repeat: repeat, createdAt: Date.now()
+  });
   saveTasks();
   $('tTitle').value = '';
   $('tWhen').value = '';
@@ -1382,7 +1462,13 @@ function addTask(){
   if (window.Notification && Notification.permission === 'default'){
     Notification.requestPermission();
   }
-  toast('好，' + fmtDue(ts) + ' 我提醒你');
+  toast('好，' + fmtDue(ts) + ' 我提醒你' + (repeat === 'none' ? '' : '（' + REP_LABEL[repeat] + '）'));
+}
+
+function toInput(ts){
+  const d = new Date(ts);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+    'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
 }
 
 function toggleDrawer(open){
@@ -1397,6 +1483,29 @@ $('dClose').addEventListener('click', () => toggleDrawer(false));
 $('tAdd').addEventListener('click', addTask);
 $('tTitle').addEventListener('keydown', e => { if (e.key === 'Enter') addTask(); });
 
+/* 快捷时间：今天 20:00 / 明早 8:00 / 明天 20:00 / +1 小时 */
+$('drawer').addEventListener('click', e => {
+  const q = e.target.closest('[data-quick]');
+  if (!q) return;
+  const now = Date.now();
+  let ts = 0, note = '';
+  if (q.dataset.quick === 'tonight'){
+    const d = new Date(); d.setHours(20, 0, 0, 0);
+    ts = d.getTime();
+    if (ts <= now){ ts += 86400e3; note = '（今天 20:00 已过，设为明天）'; }
+  } else if (q.dataset.quick === 't8'){
+    const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0);
+    ts = d.getTime();
+  } else if (q.dataset.quick === 't20'){
+    const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(20, 0, 0, 0);
+    ts = d.getTime();
+  } else {
+    ts = now + 3600e3;
+  }
+  $('tWhen').value = toInput(ts);
+  toast('时间设为 ' + fmtDue(ts) + note);
+});
+
 $('msgs').addEventListener('click', e => {
   const del = e.target.closest('[data-del]');
   if (del){
@@ -1408,10 +1517,41 @@ $('msgs').addEventListener('click', e => {
     }
     return;
   }
+  const sn = e.target.closest('[data-snooze]');
+  if (sn){
+    const t = TASKS.find(x => x.id === sn.dataset.snooze);
+    if (t){
+      t.dueAt += 3600e3;
+      t.notified = false;
+      t.preNotified = false;
+      saveTasks();
+      renderTasks();
+      toast('往后推 1 小时 → ' + fmtDue(t.dueAt));
+    }
+    return;
+  }
   const done = e.target.closest('[data-done]');
   if (done){
     const t = TASKS.find(x => x.id === done.dataset.done);
-    if (t){ t.done = true; saveTasks(); renderTasks(); }
+    if (t && !t.done){
+      t.done = true;
+      t.doneAt = Date.now();
+      if (t.repeat === 'daily' || t.repeat === 'weekly'){
+        const step = t.repeat === 'daily' ? 86400e3 : 7 * 86400e3;
+        let next = t.dueAt;
+        while (next <= Date.now()) next += step;
+        TASKS.push({
+          id: Math.random().toString(36).slice(2, 8), title: t.title, dueAt: next,
+          done: false, notified: false, preNotified: false,
+          preMin: t.preMin, repeat: t.repeat, createdAt: Date.now()
+        });
+        toast('已完成 ✓ 下次 ' + fmtDue(next));
+      } else {
+        toast('已完成 ✓ 辛苦啦');
+      }
+      saveTasks();
+      renderTasks();
+    }
   }
 });
 
