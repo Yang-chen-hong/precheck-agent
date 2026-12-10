@@ -130,3 +130,46 @@ def test_delete_session():
     listed = {s["session_id"] for s in client.get("/api/sessions", headers=AUTH).json()}
     assert mine in listed
 
+
+def _zip(files: dict[str, str]) -> bytes:
+    """在内存里拼一个最小 zip，避免依赖 bench/cases 里的生成物。"""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+def test_recheck_delta():
+    """同一对话里再传一次：第一次没有 delta，第二次给出修好了哪几条，并随消息落盘。"""
+    bad = _zip({"main.py": "print(1)\n"})
+    first = _post(bad).json()
+    assert first["delta"] is None
+    tid = first["thread_id"]
+
+    # 补上 README 再传，R01 应出现在“已修好”里
+    better = _zip({"main.py": "print(1)\n", "README.md": "# 作业\n\n运行方式：python main.py\n"})
+    r = client.post(
+        "/api/check",
+        files={"file": ("submission.zip", better, "application/zip")},
+        data={"route": "fast", "deep": "false", "thread_id": tid},
+        headers=AUTH,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    delta = body["delta"]
+    assert delta["prev_violated"] == first["stats"]["violated"]
+    assert delta["now_violated"] == body["stats"]["violated"]
+    fixed = {x["rule_id"] for x in delta["fixed"]}
+    assert "R01" in fixed
+    assert all(x["title"] for x in delta["fixed"])
+
+    # 历史消息里也应带着这次对比，刷新后还能看到
+    msgs = client.get("/api/session/" + tid + "/messages", headers=AUTH).json()["messages"]
+    results = [m for m in msgs if m["role"] == "result"]
+    assert results[-1]["data"]["delta"]["prev_violated"] == delta["prev_violated"]
+    assert results[-1]["data"]["zip"] == "submission.zip"
+

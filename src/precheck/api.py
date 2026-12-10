@@ -225,6 +225,27 @@ def api_check(
             tid = thread_id
             thread.setdefault("messages", [])
 
+        # 复检对比：同一对话里上一次的未通过项 vs 这一次
+        prev_items = thread.get("findings") or []
+        delta = None
+        if prev_items:
+            prev_failed = {f.get("rule_id") for f in prev_items if f.get("violated")}
+            now_failed = {f.get("rule_id") for f in items if f.get("violated")}
+            prev_map = {f.get("rule_id"): f for f in prev_items}
+            now_map = {f.get("rule_id"): f for f in items}
+
+            def brief(f: dict) -> dict:
+                return {"rule_id": f.get("rule_id"), "title": f.get("plain") or f.get("desc") or ""}
+
+            delta = {
+                "prev_violated": len(prev_failed),
+                "now_violated": len(now_failed),
+                "prev_stats": thread.get("stats") or {},
+                "fixed": [brief(prev_map[r]) for r in sorted(prev_failed - now_failed)],
+                "added": [brief(now_map[r]) for r in sorted(now_failed - prev_failed)],
+                "still": [brief(now_map[r]) for r in sorted(prev_failed & now_failed)],
+            }
+
         pkg = build_session(
             items, stats, ran_llm,
             zip_name=file.filename or "submission.zip",
@@ -244,6 +265,7 @@ def api_check(
         thread["messages"].append({"role": "result", "data": {
             "stats": stats, "findings": items, "verdicts": verdicts,
             "ran_llm": ran_llm, "report_url": f"/api/report/{rid}",
+            "zip": file.filename or "submission.zip", "delta": delta,
         }})
 
         session_id = tid
@@ -261,6 +283,8 @@ def api_check(
         "thread_id": session_id,
         "stats": stats,
         "findings": items,
+        "zip": file.filename or "submission.zip",
+        "delta": delta,
     }
 
 
@@ -550,6 +574,18 @@ INDEX_HTML = """<!doctype html>
   .kv code{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#C9D4E2;
     background:#0D131A;border:1px solid var(--line);border-radius:5px;padding:1px 5px;word-break:break-all}
   .summary{color:var(--dim2);font-size:12px;margin-top:10px}
+  .delta{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel2)}
+  .delta .dh{font-size:13.5px;font-weight:700;margin-bottom:5px}
+  .delta .dh span{font-weight:400;color:var(--dim);margin-left:6px;font-size:12px}
+  .delta .dl{font-size:12.5px;color:var(--dim);margin-top:4px;line-height:1.6;word-break:break-word}
+  .delta .dl b{color:var(--fg)}
+  .delta .dl.ok b{color:var(--green)}
+  .delta .dl.new b{color:var(--amber)}
+  .racts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .ract{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:9px;
+    padding:7px 12px;font-size:12.5px;cursor:pointer;font-family:inherit;transition:.15s}
+  .ract:hover{color:var(--amber);border-color:rgba(255,176,32,.5)}
+  .ract.go{background:linear-gradient(180deg,#FFC24D,#FFA80A);color:#0B0F14;border:0;font-weight:700}
 
   .empty{margin-top:6px;padding:42px 20px;text-align:center;border:1.5px dashed var(--line);
     border-radius:16px;color:var(--dim2);transition:.18s}
@@ -1072,8 +1108,11 @@ function issueHtml(f){
     '</div>';
 }
 
+const RESULT_CACHE = {};
+
 function buildResult(j){
   const s = j.stats;
+  if (j.report_id || j.report_url) RESULT_CACHE[j.report_id || j.report_url] = j;
   const bad = j.findings.filter(f => f.violated);
   const must = s.critical, warn = s.warning, sug = s.suggestion;
 
@@ -1088,6 +1127,18 @@ function buildResult(j){
   html += '<div class="cards">' + card('c1', must, '必须改') + card('c2', warn, '需要改') +
           card('c3', sug, '可选建议') + '</div>';
 
+  if (j.delta){
+    const d = j.delta;
+    const nm = (arr) => arr.map(x => x.rule_id + ' ' + x.title).join('、');
+    let dh = '<div class="delta"><div class="dh">复检对比<span>上次 ' + d.prev_violated +
+      ' 个未通过 → 这次 ' + d.now_violated + ' 个</span></div>';
+    if (d.fixed.length) dh += '<div class="dl ok"><b>已修好 ' + d.fixed.length + ' 条：</b>' + esc(nm(d.fixed)) + '</div>';
+    if (d.added.length) dh += '<div class="dl new"><b>新出现 ' + d.added.length + ' 条：</b>' + esc(nm(d.added)) + '</div>';
+    if (d.still.length) dh += '<div class="dl"><b>还需改 ' + d.still.length + ' 条：</b>' + esc(nm(d.still)) + '</div>';
+    if (!d.fixed.length && !d.added.length && !d.still.length) dh += '<div class="dl ok">和上次一样，没有变化。</div>';
+    html += dh + '</div>';
+  }
+
   const order = {critical:0, warning:1, suggestion:2};
   bad.sort((a,b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
   if (bad.length) html += '<div class="issues">' + bad.map(issueHtml).join('') + '</div>';
@@ -1095,6 +1146,14 @@ function buildResult(j){
   let sm = '检查了 ' + s.total + ' 条规则，通过 ' + s.passed + '、未通过 ' + s.violated;
   if (!j.ran_llm) sm += '；另有 4 条内容检查需要勾选「深入检查」';
   html += '<div class="summary">' + esc(sm) + '</div>';
+  const key = j.report_id || j.report_url || '';
+  if (bad.length){
+    html += '<div class="racts">' +
+      '<button class="ract go" data-rem="' + esc(j.zip || '') + '">⏰ 今晚 22:00 提醒我改完再传</button>' +
+      '<button class="ract" data-exp="' + esc(key) + '">⬇ 导出修复清单</button></div>';
+  } else {
+    html += '<div class="racts"><button class="ract" data-exp="' + esc(key) + '">⬇ 导出检查结果</button></div>';
+  }
   html += chipRow(['先改哪个？','有哪些规则？','我能交了吗？']);
 
   if (j.verdicts && j.verdicts.length){
@@ -1121,6 +1180,45 @@ function buildResult(j){
 
 function renderResult(j){
   say('<div class="bubble" style="padding:14px 16px">' + buildResult(j) + '</div>', true);
+}
+
+/* 出结果后一键建提醒：今晚 22:00 改完再传 */
+function addReminderFor(zip){
+  const d = new Date(); d.setHours(22, 0, 0, 0);
+  if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+  TASKS.push({
+    id: Math.random().toString(36).slice(2, 8),
+    title: '改完再传：' + (zip || '提交包'),
+    dueAt: d.getTime(), done: false, notified: false, preNotified: false,
+    preMin: 10, repeat: 'none', createdAt: Date.now()
+  });
+  saveTasks(); renderTasks(); toggleDrawer(true);
+  toast('好，' + fmtDue(d.getTime()) + ' 我喊你改完再传');
+}
+
+/* 导出修复清单 markdown，直接下载 */
+function exportChecklist(j){
+  if (!j) return;
+  const rank = {critical:0, warning:1, suggestion:2};
+  const bad = j.findings.filter(f => f.violated)
+    .sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3));
+  let md = '# 修复清单 · ' + (j.zip || '提交包') + '\\n\\n';
+  md += '生成时间：' + new Date().toLocaleString() + '\\n\\n';
+  if (!bad.length) md += '全部通过，没有需要修的问题。\\n';
+  bad.forEach((f, i) => {
+    const sev = (SEV[f.severity] || {}).label || f.severity;
+    md += '## ' + (i + 1) + '. [' + sev + '] ' + f.rule_id + ' ' + (f.plain || f.desc || '') + '\\n';
+    if (f.evidence) md += '- 问题在哪：`' + f.evidence + '`\\n';
+    if (f.fix) md += '- 怎么改：' + f.fix + '\\n';
+    md += '\\n';
+  });
+  const blob = new Blob([md], {type: 'text/markdown;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '修复清单_' + String(j.zip || '提交包').split('.zip')[0] + '.md';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast('修复清单已下载');
 }
 
 /* ---------- 追问 ---------- */
@@ -1155,6 +1253,10 @@ async function ask(q, silent){
 
 /* ---------- 事件（委托，历史消息里的按钮也能用） ---------- */
 inner.addEventListener('click', e => {
+  const rem = e.target.closest('[data-rem]');
+  if (rem){ addReminderFor(rem.dataset.rem); return; }
+  const exp = e.target.closest('[data-exp]');
+  if (exp){ exportChecklist(RESULT_CACHE[exp.dataset.exp]); return; }
   const chip = e.target.closest('.chip');
   if (chip){ ask(chip.textContent); return; }
   const cp = e.target.closest('.copy');
