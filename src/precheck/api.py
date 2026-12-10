@@ -225,11 +225,18 @@ def api_check(
             tid = thread_id
             thread.setdefault("messages", [])
 
-        thread.update(build_session(
+        pkg = build_session(
             items, stats, ran_llm,
             zip_name=file.filename or "submission.zip",
             route_note=note,
-        ))
+        )
+        pkg["report_id"] = rid
+        pkg["at"] = time.time()
+        history = thread.setdefault("packages", [])
+        history.append(pkg)
+        thread["current"] = len(history) - 1
+        # 顶层字段仍指向"最新一份"，兼容旧逻辑；历史在 packages 里
+        thread.update(pkg)
         thread["report_id"] = rid
         thread["updated_at"] = time.time()
         thread["title"] = file.filename or "submission.zip"

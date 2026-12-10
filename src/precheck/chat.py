@@ -42,13 +42,19 @@ SEVERITY_LABEL = {
 _CHIPS_DEFAULT = ["先改哪个？", "有哪些规则？", "README 怎么写？", "我能交了吗？"]
 
 
-def answer(session: dict, question: str) -> dict:
+def _answer_core(session: dict, question: str) -> dict:
     """回答一个追问。返回 {text, code, chips, source}。"""
     q = (question or "").strip()
     if not q:
         return _reply("你想问什么？可以点下面的快捷问题。", chips=_CHIPS_DEFAULT)
 
     low = q.lower()
+
+    # 0) wrapper 已经把会话切到历史包：这里的上一份/刚才那份就是这一份
+    if any(k in q for k in ("上一份", "上一个", "前一份", "前一个", "刚才那份", "刚才那个")):
+        if any(k in q for k in ("问题", "哪里", "什么毛病", "错")):
+            return _priority(session)
+        return _verdict(session)
 
     # 1) 点名某条规则（R02 / r2 / 第 2 条）
     hit = _match_rule(session, q)
@@ -92,6 +98,67 @@ def answer(session: dict, question: str) -> dict:
 
 
 # ---------- 各类回答 ----------
+
+def _pick_history(session: dict, q: str) -> int | None:
+    """判断问题是不是在问"之前上传过的某一份"。返回下标或 None。"""
+    pkgs = session.get("packages") or []
+    if len(pkgs) < 2:
+        return None
+    low = q.lower()
+    cur = session.get("current", len(pkgs) - 1)
+
+    for i, pkg in enumerate(pkgs):
+        name = (pkg.get("zip_name") or "").lower()
+        stem = name.rsplit(".", 1)[0]
+        if (stem and stem in low) or (name and name in low):
+            return i
+
+    if any(k in q for k in ("上一个", "上一份", "前一个", "前一份", "前面那", "刚才那", "刚才上传")):
+        return cur - 1 if cur > 0 else None
+    if any(k in q for k in ("第一个", "第一份", "最开始", "最早")):
+        return 0
+    if any(k in q for k in ("第二个", "第二份")):
+        return 1 if len(pkgs) > 1 else None
+    return None
+
+
+def _names(session: dict) -> str:
+    names = [p.get("zip_name") for p in (session.get("packages") or []) if p.get("zip_name")]
+    return "、".join(names) if names else session.get("zip_name", "当前这一份")
+
+
+def answer(session: dict, question: str) -> dict:
+    """回答追问。如果问的是"之前那份包"，先切到那份的上下文再回答。"""
+    q = (question or "").strip()
+    low = q.lower()
+    pkgs = session.get("packages") or []
+
+    # 问了一个不在本次对话里的文件 → 直说，别拿当前包硬答
+    if ".zip" in low:
+        known = [(p.get("zip_name") or "").lower() for p in pkgs]
+        known.append((session.get("zip_name") or "").lower())
+        if not any(n and n in low for n in known):
+            return _reply(
+                f"这次对话里没有你说的那份包。我检查过的是：{_names(session)}。",
+                chips=["先改哪个？", "有哪些规则？"],
+            )
+
+    idx = _pick_history(session, q)
+    prefix = ""
+    if idx is not None and pkgs:
+        pkg = pkgs[idx]
+        if pkg.get("zip_name") != session.get("zip_name"):
+            session = {
+                **session,
+                **{k: pkg.get(k) for k in ("findings", "stats", "ran_llm", "zip_name", "route_note")},
+            }
+            prefix = f"（按你说的「{pkg.get('zip_name')}」回答）\n\n"
+
+    res = _answer_core(session, q)
+    if prefix:
+        res["text"] = prefix + res["text"]
+    return res
+
 
 def _reply(text: str, code: str | None = None, chips: list[str] | None = None, source: str = "检索") -> dict:
     return {"text": text, "code": code, "chips": chips or [], "source": source}
@@ -270,8 +337,12 @@ _SYSTEM = (
 
 def _facts(session: dict) -> str:
     bad = _violated(session)
-    lines = [f"提交包：{session.get('zip_name', '未知')}"]
+    lines = [f"当前提交包：{session.get('zip_name', '未知')}"]
     lines.append(f"共检查 {len(session.get('findings', []))} 条要求，未通过 {len(bad)} 条。")
+    others = [p.get("zip_name") for p in (session.get("packages") or [])
+              if p.get("zip_name") and p.get("zip_name") != session.get("zip_name")]
+    if others:
+        lines.append("这次对话里还检查过：" + "、".join(others) + "（问它们时只给文件名层面的事实）")
     for f in bad[:10]:
         sev = SEVERITY_LABEL.get(f.get("severity", ""), "")
         ev = (f.get("evidence") or "")[:60]
