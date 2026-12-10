@@ -224,6 +224,25 @@ def fmt_tokens(runs: list[dict]) -> str:
     return f"{mean:.0f}" if lo == hi else f"{mean:.0f}（{lo}–{hi}）"
 
 
+def _run_with_retry(cfg: str, case: str, attempts: int = 3):
+    """模型调用失败时 tokens 会是 0（loop 直接返回 error），这种结果要重试。
+
+    2026-12-09 晚上的批量跑遇到连续 Connection error，整轮数据被污染过一次。
+    """
+    import time as _time
+
+    fn = RUNNERS[cfg]
+    if cfg == "rules":
+        return fn(case)
+    last = fn(case)
+    for i in range(attempts - 1):
+        if last[1] > 0:
+            return last
+        _time.sleep(2.0 * (i + 1))
+        last = fn(case)
+    return last
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="rules", help="逗号分隔：rules,llm,hybrid,auto_safe,auto_fast")
@@ -251,7 +270,7 @@ def main() -> int:
             tot_tp = tot_pred = tot_truth = tot_tokens = tot_steps = 0
             for case in cases:
                 try:
-                    pred, tokens, steps = RUNNERS[cfg](case)
+                    pred, tokens, steps = _run_with_retry(cfg, case)
                 except Exception as exc:  # noqa: BLE001 - 单个 case 失败不中断实验
                     print(f"  [FAIL] r{r+1} {case}: {type(exc).__name__}: {exc}")
                     continue

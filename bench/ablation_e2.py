@@ -215,6 +215,25 @@ def fmt_num_runs(runs: list[dict], key: str, is_rate: bool = False) -> str:
     return f"{mean:.0f}" if lo == hi else f"{mean:.0f}（{lo:.0f}–{hi:.0f}）"
 
 
+def _run_with_retry(cfg: str, case: str, attempts: int = 3):
+    """模型调用失败时 tokens 会是 0（loop 直接返回 error），这种结果要重试。
+
+    2026-12-09 晚上的批量跑遇到连续 Connection error，整轮数据被污染过一次。
+    """
+    import time as _time
+
+    fn = RUNNERS[cfg]
+    if cfg == "rules":
+        return fn(case)
+    last = fn(case)
+    for i in range(attempts - 1):
+        if last[1] > 0:
+            return last
+        _time.sleep(2.0 * (i + 1))
+        last = fn(case)
+    return last
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="single,multi", help="逗号分隔：single,multi")
