@@ -239,6 +239,38 @@ def _save_and_parse(upload: UploadFile, tmpdir: Path, prefix: str) -> str:
     return parse_document(target)
 
 
+def _build_delta(previous: dict | None, rows: list[dict]) -> dict | None:
+    """和上一次检查比：修好了哪些、新出现哪些、还要改哪些。
+
+    比较键用条目编号；如果两次抽取的编号完全对不上（编号漂移），
+    就返回 None，前端不显示对比块，而不是给一个错的结论。
+    """
+    if not previous:
+        return None
+    old_rows = previous.get("rows") or []
+    if not old_rows:
+        return None
+
+    old_bad = {r["item_id"]: r for r in old_rows if r.get("verdict") in ("缺失", "部分达标")}
+    new_bad = {r["item_id"]: r for r in rows if r.get("verdict") in ("缺失", "部分达标")}
+    if not old_bad and not new_bad:
+        return None
+    overlap = set(old_bad) & set(new_bad) | set(old_bad) & {r["item_id"] for r in rows}
+    if not overlap:
+        return None
+
+    fixed = [{"rule_id": i, "title": old_bad[i].get("desc", "")} for i in old_bad if i not in new_bad]
+    added = [{"rule_id": i, "title": new_bad[i].get("desc", "")} for i in new_bad if i not in old_bad]
+    still = [{"rule_id": i, "title": new_bad[i].get("desc", "")} for i in new_bad if i in old_bad]
+    return {
+        "prev_violated": len(old_bad),
+        "now_violated": len(new_bad),
+        "fixed": fixed,
+        "added": added,
+        "still": still,
+    }
+
+
 def _stats_of(findings: list[dict]) -> dict[str, int]:
     """与原有 /api/check 同构的统计，供前端复用同一套渲染。"""
     bad = [f for f in findings if f.get("violated")]
@@ -254,6 +286,7 @@ async def api_assignment_session(
     requirement: UploadFile | None = File(None),
     submission: UploadFile | None = File(None),
     case_id: str = Form(""),
+    thread_id: str = Form(""),
 ) -> JSONResponse:
     """在对话里发起一次作业检查：跑完建会话，之后走 /api/chat 追问。"""
     import uuid
@@ -309,7 +342,11 @@ async def api_assignment_session(
         except Exception as exc:  # noqa: BLE001 - 闭环失败不影响检查
             learning = {"error": str(exc)}
 
-        sid = uuid.uuid4().hex[:12]
+        # 复检：同一个对话里再传一次，和上一次比
+        previous = api_module.SESSIONS.get(thread_id) if thread_id else None
+        sid = thread_id if previous else uuid.uuid4().hex[:12]
+        delta = _build_delta(previous, rows)
+
         report_dir = api_module.REPORT_DIR
         report_dir.mkdir(exist_ok=True)
         (report_dir / f"{sid}.md").write_text(result.markdown, encoding="utf-8")
@@ -322,10 +359,13 @@ async def api_assignment_session(
             submission_name,
             f"/api/report/{sid}",
         )
-        session["messages"] = [
+        history = (previous or {}).get("messages", []) if previous else []
+        history = history + [
             {"role": "me", "text": f"📄 {requirement_name} + {submission_name}"},
             {"role": "result", "data": {"stats": stats, "findings": findings, "summary": summary}},
         ]
+        session["messages"] = history
+        session["checks"] = int((previous or {}).get("checks", 0)) + 1
         api_module.SESSIONS[sid] = session
 
         return JSONResponse(
@@ -339,6 +379,7 @@ async def api_assignment_session(
                 "findings": findings,
                 "summary": summary,
                 "learning": learning,
+                "delta": delta,
                 "source": requirement_name,
             }
         )

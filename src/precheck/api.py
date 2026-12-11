@@ -1385,6 +1385,7 @@ async function doAssignmentCheck(reqFile, subFile){
   const fd = new FormData();
   fd.append('requirement', reqFile);
   fd.append('submission', subFile);
+  if (cur && cur.sid) fd.append('thread_id', cur.sid);
 
   try{
     const r = await api('/api/assignment/session', { method:'POST', body: fd });
