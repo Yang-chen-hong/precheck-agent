@@ -346,14 +346,23 @@ def api_session_messages(sid: str, user: str = Depends(current_user)) -> dict:
 
 @app.post("/api/chat")
 def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
-    """对本次检查结果追问。规则类问题走检索，开放问题走模型（失败自动降级）。"""
+    """对话。带提交包就围绕检查结果回答，不带也能纯聊天/答疑。"""
     session = SESSIONS.get(payload.session_id) or _load_session(user, payload.session_id)
     if session is None:
-        raise HTTPException(status_code=404, detail="会话不存在，请重新上传提交包")
+        # 还没上传提交包：建一个空会话，支持知识点答疑、工具问答、闲聊
+        session = build_session([], {"critical": 0, "warning": 0, "suggestion": 0}, False, "", "")
+        session["title"] = "日常问答"
+    session.setdefault("messages", [])
     SESSIONS[payload.session_id] = session
 
-    reply = chat_answer(session, payload.question, mode=payload.mode)
-    session.setdefault("messages", [])
+    if session.get("assignment"):
+        import asyncio
+
+        from .assignment_chat import answer as assignment_answer
+
+        reply = asyncio.run(assignment_answer(session, payload.question))
+    else:
+        reply = chat_answer(session, payload.question, mode=payload.mode)
     session["messages"].append({"role": "me", "text": payload.question})
     session["messages"].append({"role": "bot", **reply})
     _persist_session(user, payload.session_id, session)
@@ -785,7 +794,6 @@ INDEX_HTML = r"""<!doctype html>
       <div><b>提交包预检</b><span>每个包一次对话</span></div>
     </div>
     <button class="newbtn" id="newChat">＋ 新对话</button>
-    <a class="newbtn" href="/assignment" style="display:block;text-align:center;text-decoration:none;margin-top:8px">作业要求检查 →</a>
     <div class="convs" id="convs"></div>
     <div class="side-foot">历史记录保存在你的账号下，换个浏览器登录也能看到</div>
   </aside>
@@ -812,6 +820,7 @@ INDEX_HTML = r"""<!doctype html>
       <div class="inner">
         <div class="inputbar">
           <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
+    <button class="ibtn" id="attachAssignment" title="作业要求检查：先选要求，再选你的稿件">📄</button>
           <input type="file" id="file" accept=".zip" hidden>
           <textarea id="msg" rows="1" placeholder="问我：先改哪个？R02 是什么意思？README 怎么写？"></textarea>
           <button class="send" id="send">发送</button>
@@ -972,13 +981,14 @@ function chipRow(list){
 /* ---------- 会话 ---------- */
 function newChat(){
   cur = null;
+  localStorage.removeItem('pk_chat_sid');
   inner.innerHTML = '';
   renderSide();
   updateHead();
   say(textBubble(
-    '把提交包（.zip）拖进来，或者点左下角 ＋ 选文件。\n' +
-    '我检查完会把问题逐条列出来，你还可以继续问我「这条为什么没过」「先改哪个」。',
-    {chips:['有哪些规则？','要检查哪些东西？']}
+    '直接问我什么都行：知识点、算题、改文字、时间日期都能答。\n' +
+    '也可以把提交包（.zip）拖进来，我会逐条检查并告诉你先改哪个。',
+    {chips:['现在几点','25*4+7 等于几','什么是快速排序','先改哪个？']}
   ));
   addEmpty();
   $('msg').focus();
@@ -1248,13 +1258,18 @@ function exportChecklist(j){
 }
 
 /* ---------- 追问 ---------- */
-async function ask(q, silent){
-  if (!cur || !cur.sid){
-    if (silent) return;
-    me('<div class="bubble">' + esc(q) + '</div>');
-    say(textBubble('先把提交包传上来（左下角 ＋），我检查完才能回答。', {chips:['有哪些规则？']}));
-    return;
+/* 没上传提交包时，用一个固定的通用会话，纯答疑/闲聊也能用 */
+function generalSid(){
+  let sid = localStorage.getItem('pk_chat_sid');
+  if (!sid){
+    sid = 'chat-' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem('pk_chat_sid', sid);
   }
+  return sid;
+}
+
+async function ask(q, silent){
+  const sid = (cur && cur.sid) ? cur.sid : generalSid();
   if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
   const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span></div>');
 
@@ -1262,7 +1277,7 @@ async function ask(q, silent){
     const r = await api('/api/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({session_id: cur.sid, question: q, mode: FOCUS ? 'focus' : 'chat'})
+      body: JSON.stringify({session_id: sid, question: q, mode: FOCUS ? 'focus' : 'chat'})
     });
     const j = await r.json();
     pending.remove();
@@ -1338,6 +1353,63 @@ $('file').addEventListener('change', e => {
   if (f) doCheck(f);
   e.target.value = '';
 });
+
+/* ---------- 作业要求检查（对话内第二种输入）---------- */
+$('attachAssignment').addEventListener('click', () => pickAssignmentFiles());
+
+function pickAssignmentFiles(){
+  const reqInput = document.createElement('input');
+  reqInput.type = 'file';
+  reqInput.accept = '.docx,.pdf,.md,.txt';
+  reqInput.onchange = () => {
+    const reqFile = reqInput.files[0];
+    if (!reqFile) return;
+    const subInput = document.createElement('input');
+    subInput.type = 'file';
+    subInput.accept = '.docx,.pdf,.md,.txt';
+    subInput.onchange = () => {
+      const subFile = subInput.files[0];
+      if (subFile) doAssignmentCheck(reqFile, subFile);
+    };
+    subInput.click();
+  };
+  reqInput.click();
+}
+
+async function doAssignmentCheck(reqFile, subFile){
+  const e = $('empty');
+  if (e) e.remove();
+  me('<div class="bubble">📄 ' + esc(reqFile.name) + '　＋　' + esc(subFile.name) + '</div>');
+  const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在对照要求逐条检查…（约 30–60 秒）</div>');
+
+  const fd = new FormData();
+  fd.append('requirement', reqFile);
+  fd.append('submission', subFile);
+
+  try{
+    const r = await api('/api/assignment/session', { method:'POST', body: fd });
+    const j = await r.json();
+    if (!r.ok || j.ok === false) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
+    pending.remove();
+    j.zip = subFile.name;
+
+    const tid = j.thread_id || j.session_id;
+    let c = convs.find(x => x.sid === tid);
+    if (!c){
+      c = {sid: tid, zip: subFile.name, ts: Date.now(),
+           crit: j.stats.critical, warn: j.stats.warning,
+           report: j.report_url, checks: 1};
+      convs.unshift(c);
+    }
+    cur = c;
+    renderSide(); updateHead();
+    renderResult(j);
+    setTimeout(() => ask('先改哪个？', true), 350);
+  }catch(err){
+    pending.remove();
+    say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
+  }
+}
 
 $('send').addEventListener('click', () => {
   const v = $('msg').value.trim();

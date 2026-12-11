@@ -239,10 +239,126 @@ def _save_and_parse(upload: UploadFile, tmpdir: Path, prefix: str) -> str:
     return parse_document(target)
 
 
+def _stats_of(findings: list[dict]) -> dict[str, int]:
+    """与原有 /api/check 同构的统计，供前端复用同一套渲染。"""
+    bad = [f for f in findings if f.get("violated")]
+    return {
+        "critical": sum(1 for f in bad if f["severity"] == "critical"),
+        "warning": sum(1 for f in bad if f["severity"] == "warning"),
+        "suggestion": sum(1 for f in bad if f["severity"] == "suggestion"),
+    }
+
+
+@router.post("/api/assignment/session")
+async def api_assignment_session(
+    requirement: UploadFile | None = File(None),
+    submission: UploadFile | None = File(None),
+    case_id: str = Form(""),
+) -> JSONResponse:
+    """在对话里发起一次作业检查：跑完建会话，之后走 /api/chat 追问。"""
+    import uuid
+
+    from . import api as api_module  # 延迟导入，避免与 api.py 循环依赖
+    from .assignment_chat import build_session as build_assignment_session
+    from .assignment_chat import to_findings
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="assign-"))
+    try:
+        if case_id:
+            base = BENCH_DIR / case_id
+            if not (base / "gold.json").exists():
+                return JSONResponse({"ok": False, "error": f"找不到案例：{case_id}"}, status_code=404)
+            requirement_text = (base / "requirement.md").read_text(encoding="utf-8")
+            submission_text = (base / "submission.md").read_text(encoding="utf-8")
+            gold = json.loads((base / "gold.json").read_text(encoding="utf-8"))
+            submission_name = gold.get("submission_name") or "submission.md"
+            requirement_name = f"{case_id}/requirement.md"
+        else:
+            if requirement is None or submission is None:
+                return JSONResponse(
+                    {"ok": False, "error": "请先选「老师的要求」，再选「你的稿件」"}, status_code=400
+                )
+            requirement_text = _save_and_parse(requirement, tmpdir, "requirement")
+            submission_text = _save_and_parse(submission, tmpdir, "submission")
+            submission_name = submission.filename or "submission"
+            requirement_name = requirement.filename or "requirement"
+
+        result = await run_check(
+            requirement_text,
+            submission_text,
+            submission_name=submission_name,
+            assignment_id=case_id or "upload",
+        )
+        rows = result.to_dict()["rows"]
+        findings = to_findings(rows)
+        stats = _stats_of(findings)
+        passed = [r for r in rows if r.get("verdict") == "达标"]
+        missing_mandatory = [r for r in rows if r.get("verdict") == "缺失" and r.get("mandatory")]
+        summary = {
+            "total": len(rows),
+            "pass_rate": round(len(passed) / len(rows), 3) if rows else 0,
+            "missing_mandatory": len(missing_mandatory),
+            "risk": "高" if missing_mandatory else ("中" if len(rows) - len(passed) >= 2 else "低"),
+            "deadline": result.rubric.deadline,
+        }
+
+        learning: dict | None = None
+        try:
+            loop = await run_learning_loop(result.report, user_id="web")
+            learning = loop.to_dict()
+        except Exception as exc:  # noqa: BLE001 - 闭环失败不影响检查
+            learning = {"error": str(exc)}
+
+        sid = uuid.uuid4().hex[:12]
+        report_dir = api_module.REPORT_DIR
+        report_dir.mkdir(exist_ok=True)
+        (report_dir / f"{sid}.md").write_text(result.markdown, encoding="utf-8")
+
+        session = build_assignment_session(
+            rows,
+            summary,
+            learning,
+            requirement_name,
+            submission_name,
+            f"/api/report/{sid}",
+        )
+        session["messages"] = [
+            {"role": "me", "text": f"📄 {requirement_name} + {submission_name}"},
+            {"role": "result", "data": {"stats": stats, "findings": findings, "summary": summary}},
+        ]
+        api_module.SESSIONS[sid] = session
+
+        return JSONResponse(
+            {
+                "ok": True,
+                "session_id": sid,
+                "thread_id": sid,
+                "report_id": sid,
+                "report_url": f"/api/report/{sid}",
+                "stats": stats,
+                "findings": findings,
+                "summary": summary,
+                "learning": learning,
+                "source": requirement_name,
+            }
+        )
+    except DocumentParseError as exc:
+        return JSONResponse({"ok": False, "error": f"文档解析失败：{exc}"}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": f"检查失败：{exc}"}, status_code=500)
+    finally:
+        try:
+            for item in tmpdir.glob("*"):
+                item.unlink(missing_ok=True)
+            tmpdir.rmdir()
+        except OSError:
+            pass
+
+
 @router.get("/assignment", response_class=HTMLResponse)
 def assignment_page() -> str:
     return PAGE
-
 
 PAGE = """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">

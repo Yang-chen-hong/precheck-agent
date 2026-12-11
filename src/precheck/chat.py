@@ -72,35 +72,57 @@ def _tool_answer(q: str) -> dict | None:
     low = q.lower()
     now = _dt.datetime.now()
 
-    if any(k in q for k in ("几点", "现在时间", "当前时间", "时间")) and not any(
+    # 只有明确在问"现在几点"才回时间，避免把"时间复杂度"之类的问题抢走
+    if any(k in q for k in ("几点", "几点钟", "现在时间", "当前时间", "现在是什么时候")) and not any(
         k in q for k in ("提醒", "任务", "交")
     ):
         return _reply(f"现在是 {now.strftime('%H:%M')}（{now.strftime('%Y年%m月%d日 %A')}）。", chips=["今天星期几？"])
 
-    if any(k in q for k in ("今天几号", "今天日期", "今天是", "日期", "星期几", "周几")):
+    if any(k in q for k in ("今天几号", "今天日期", "今天是几", "日期是", "星期几", "周几")):
         return _reply(f"今天是 {now.strftime('%Y年%m月%d日')}，星期{'一二三四五六日'[now.weekday()]}。")
 
     if any(k in q for k in ("换算", "等于", "公里", "英里", "摄氏度", "华氏度", "cm", "inch")):
-        return _unit_convert(q)
+        conv = _unit_convert(q)
+        if conv:
+            return conv
 
-    # 简单计算：提取两个数字和运算符
-    m = re.match(r"^[\s\d+\-*/.()（）]+$", q)
-    if m and re.search(r"\d", q):
+    # 纯算式
+    if re.match(r"^[\s\d+\-*/×÷.()（）]+$", q) and re.search(r"\d", q):
         return _calc(q)
+
+    # 句子里夹着算式，例如“1+1等于几”“帮我算 25*4+7”
+    m = re.search(r"\d+(?:\.\d+)?(?:\s*[+\-*×÷]\s*\d+(?:\.\d+)?)+", q)
+    if m:
+        return _calc(m.group(0))
 
     return None
 
 
 def _calc(expr: str) -> dict | None:
     try:
-        safe = expr.replace("（", "(").replace("）", ")")
+        safe = (expr.replace("（", "(").replace("）", ")")
+                    .replace("×", "*").replace("÷", "/")
+                    .replace("^", "**"))
         val = eval(safe, {"__builtins__": {}}, {})  # noqa: S307 - 只含数字和运算符
+        if isinstance(val, float) and val.is_integer():
+            val = int(val)
         return _reply(f"{expr.strip()} = {val}")
     except Exception:
         return None
 
 
 def _unit_convert(q: str) -> dict | None:
+    # 米 ↔ 公里（必须先判，否则“3000米等于多少公里”会漏到模型那去）
+    if "米" in q and any(k in q.lower() for k in ("公里", "千米", "km")):
+        m = re.search(r"(-?\d+(?:\.\d+)?)\s*米", q)
+        if m:
+            v = float(m.group(1))
+            return _reply(f"{v:g} 米 = {v / 1000:g} 公里")
+        m = re.search(r"(-?\d+(?:\.\d+)?)\s*(?:公里|千米|km)", q, re.I)
+        if m:
+            v = float(m.group(1))
+            return _reply(f"{v:g} 公里 = {v * 1000:g} 米")
+
     m = re.search(r"(-?\d+(?:\.\d+)?)\s*(公里|km|千米)", q, re.I)
     if m:
         v = float(m.group(1))
@@ -191,6 +213,10 @@ def _answer_core(session: dict, question: str, mode: str = "chat") -> dict:
     if any(k in q for k in ("先改", "优先", "顺序", "从哪", "最重要", "紧急", "先做")):
         return _priority(session)
 
+    # 2.5) 直接问“有什么问题” → 给确定性的问题清单，不依赖模型
+    if any(k in q for k in ("有什么问题", "哪里有问题", "哪些问题", "什么毛病", "有问题吗")):
+        return _priority(session)
+
     # 3) 规则总览
     if any(k in q for k in ("有哪些规则", "都查什么", "检查什么", "规则列表", "所有规则", "查了哪些")):
         return _rule_overview(session)
@@ -216,8 +242,9 @@ def _answer_core(session: dict, question: str, mode: str = "chat") -> dict:
     if text:
         return _reply(text, chips=_CHIPS_DEFAULT, source="模型")
     return _reply(
-        "这个问题我暂时回答不了。不过你可以问我：某条规则是什么意思、先改哪个、"
-        "README 或报告该怎么写。",
+        "这条得连模型才能答，现在没连上（没网或没配 key）。\n"
+        "离线我还能干这些：查时间日期、单位换算、简单计算，"
+        "以及围绕本次提交包逐条讲解规则、排优先级。",
         chips=_CHIPS_DEFAULT,
         source="兜底",
     )
@@ -250,7 +277,9 @@ def _pick_history(session: dict, q: str) -> int | None:
 
 def _names(session: dict) -> str:
     names = [p.get("zip_name") for p in (session.get("packages") or []) if p.get("zip_name")]
-    return "、".join(names) if names else session.get("zip_name", "当前这一份")
+    if names:
+        return "、".join(names)
+    return session.get("zip_name") or "还没传过包"
 
 
 def answer(session: dict, question: str, mode: str = "chat") -> dict:
@@ -326,7 +355,22 @@ def _match_rule(session: dict, q: str) -> dict | None:
     for f in session.get("findings", []):
         if f.get("rule_id") == rid:
             return f
-    return None
+    # 还没检查过 / 该条不在结果里：退回规则表本身
+    try:
+        from .rules.engine import RuleEngine
+
+        rule = next((r for r in RuleEngine().rules if r.get("id") == rid), None)
+    except Exception:  # noqa: BLE001
+        rule = None
+    if not rule:
+        return None
+    return {
+        "rule_id": rid,
+        "severity": rule.get("severity", ""),
+        "plain": rule.get("plain") or rule.get("desc") or "",
+        "fix": rule.get("fix", ""),
+        "_table": True,
+    }
 
 
 def _rule_card(session: dict, f: dict) -> dict:
@@ -342,6 +386,11 @@ def _rule_card(session: dict, f: dict) -> dict:
         fix = (f.get("fix") or "").strip()
         if fix:
             lines.append(f"怎么改：{fix}")
+    elif f.get("_table"):
+        fix = (f.get("fix") or "").strip()
+        if fix:
+            lines.append(f"怎么改：{fix}")
+        lines.append("（还没检查过你的包，这是规则本身的说明）")
     else:
         lines.append("这条你已经过了，不用管。")
 
@@ -351,7 +400,17 @@ def _rule_card(session: dict, f: dict) -> dict:
     return _reply("\n".join(lines), chips=chips)
 
 
+def _has_package(session: dict) -> bool:
+    return bool(session.get("findings")) or bool(session.get("zip_name"))
+
+
 def _priority(session: dict) -> dict:
+    if not _has_package(session):
+        return _reply(
+            "还没检查过提交包，暂时排不出优先级。你可以先把 .zip 拖进来，"
+            "或者直接问我别的（知识点、算题、改文字都行）。",
+            chips=["有哪些规则？", "README 怎么写？"],
+        )
     bad = _violated(session)
     if not bad:
         return _reply("这次检查没有发现必须处理的问题，可以直接交。", chips=["有哪些规则？"])
@@ -375,9 +434,27 @@ def _priority(session: dict) -> dict:
 def _rule_overview(session: dict) -> dict:
     fs = session.get("findings", [])
     if not fs:
-        return _reply("还没有检查记录，先把提交包传上来我才能告诉你。")
+        # 还没检查过：直接用规则表回答，别让用户只有"先传包"一条路
+        try:
+            from .rules.engine import RuleEngine
 
-    groups: dict[str, list[str]] = {}
+            rules = RuleEngine().rules
+        except Exception:  # noqa: BLE001
+            rules = []
+        if not rules:
+            return _reply("还没有检查记录，先把提交包传上来我才能告诉你。")
+        groups: dict[str, list[str]] = {}
+        for r in rules:
+            sev = SEVERITY_LABEL.get(r.get("severity", ""), r.get("severity", ""))
+            groups.setdefault(sev, []).append(r.get("id", ""))
+        lines = [f"我按 {len(rules)} 条要求检查提交包，按轻重分组："]
+        for sev in ("必须改", "需要改", "内容检查", "可选"):
+            if sev in groups:
+                lines.append(f"· {sev} {len(groups[sev])} 条：{'、'.join(groups[sev])}")
+        lines.append("想看某一条具体查什么，直接问「R02 是什么」；要看能不能交，先把包传上来。")
+        return _reply("\n".join(lines), chips=["R01 是什么？", "README 怎么写？"])
+
+    groups = {}
     for f in fs:
         sev = SEVERITY_LABEL.get(f.get("severity", ""), f.get("severity", ""))
         groups.setdefault(sev, []).append(f.get("rule_id", ""))
@@ -394,6 +471,11 @@ def _rule_overview(session: dict) -> dict:
 
 
 def _verdict(session: dict) -> dict:
+    if not _has_package(session):
+        return _reply(
+            "还没检查过提交包，所以还判断不了能不能交。把 .zip 传上来我就告诉你。",
+            chips=["有哪些规则？"],
+        )
     s = session.get("stats", {})
     must, warn, sug = s.get("critical", 0), s.get("warning", 0), s.get("suggestion", 0)
 
@@ -488,9 +570,10 @@ _SYSTEM_WRITING = (
 )
 
 _SYSTEM_STUDY = (
-    "你是一个耐心的大学生学习伙伴。回答知识点、讲解概念、解答题目时，"
-    "用大白话、举例子，控制在 150 字以内；不直接给答案，先讲思路。"
-    "遇到生活建议（早睡、专注、心态）时，给 2-3 条具体可做的小事，不说教。"
+    "你是一个耐心的大学生学习伙伴，什么都能聊：知识点、概念、题目、写作、生活建议、情绪。"
+    "要求：用大白话，必要时举个例子；讲清楚为准，简单问题一两句，复杂问题可以分点细讲，不要硬凑字数也别敷衍。"
+    "解题时先讲思路再给答案；遇到生活或情绪问题，给 2-3 条具体可做的小事，不说教；"
+    "不知道就直说不知道，不要编。"
 )
 
 
@@ -521,6 +604,28 @@ def _facts(session: dict) -> str:
     return "\n".join(lines)
 
 
+_CHECK_KW = ("提交包", "检查", "规则", "要求", "未通过", "没过", "扣分", "这份", "这个包", "报告")
+
+
+def _use_facts(session: dict, question: str, persona: str) -> bool:
+    """只在问题确实和本次检查有关时才把检查事实塞进 prompt。
+
+    泛泛的学习/写作问题塞进去只会把模型带偏，答得像只会念检查结果。
+    """
+    if persona == "default":
+        return True
+    if not session.get("findings"):
+        return False
+    low = question.lower()
+    if ".zip" in low:
+        return True
+    if any(k in question for k in _CHECK_KW):
+        return True
+    names = [(p.get("zip_name") or "").lower() for p in (session.get("packages") or [])]
+    names.append((session.get("zip_name") or "").lower())
+    return any(n and n.rsplit(".", 1)[0] in low for n in names)
+
+
 def _llm_answer(session: dict, question: str, persona: str = "default") -> str | None:
     try:
         from openai import OpenAI
@@ -534,14 +639,18 @@ def _llm_answer(session: dict, question: str, persona: str = "default") -> str |
             return None
 
         client = OpenAI(api_key=s.api_key or "local", base_url=s.base_url, timeout=20.0)
+        if _use_facts(session, question, persona):
+            user_msg = f"【本次检查的事实】\n{_facts(session)}\n\n【学生的问题】\n{question}"
+        else:
+            user_msg = question
         resp = client.chat.completions.create(
             model=s.model,
             messages=[
                 {"role": "system", "content": _persona_system(persona)},
-                {"role": "user", "content": f"【本次检查的事实】\n{_facts(session)}\n\n【学生的问题】\n{question}"},
+                {"role": "user", "content": user_msg},
             ],
-            temperature=0.3,
-            max_tokens=400,
+            temperature=0.5 if persona != "default" else 0.3,
+            max_tokens=600,
         )
         return (resp.choices[0].message.content or "").strip() or None
     except Exception:  # noqa: BLE001 - 没网 / 没 key / 超时，一律降级

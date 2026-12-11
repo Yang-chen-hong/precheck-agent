@@ -68,13 +68,17 @@ async def judge_items(
     Returns:
         {item_id: Judgement}。失败的条目会退化为"部分达标 + 需人工复核"，不会静默丢弃。
     """
-    result: dict[str, Judgement] = {}
+    import asyncio
 
-    for item, evidence in pairs:
-        judgement = await _judge_one(item, evidence, max_retries=max_retries)
-        result[item.id] = judgement
+    semaphore = asyncio.Semaphore(6)  # 并发 6 条：太快会被服务端限流
 
-    return result
+    async def _one(item, evidence):
+        async with semaphore:
+            return item.id, await _judge_one(item, evidence, max_retries=max_retries)
+
+    # 串行 15 条约 150 秒，并发 6 条降到 30 秒上下
+    judged = await asyncio.gather(*(_one(item, ev) for item, ev in pairs))
+    return dict(judged)
 
 
 async def _judge_one(

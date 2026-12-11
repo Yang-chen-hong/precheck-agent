@@ -88,9 +88,16 @@ async def locate_evidence(
     numbered = _number_paragraphs(text)
     result: dict[str, Evidence] = {}
 
-    for start in range(0, len(items), chunk_size):
-        chunk = items[start : start + chunk_size]
-        located = await _locate_chunk(chunk, numbered, max_retries=max_retries)
+    import asyncio
+
+    chunks = [items[i : i + chunk_size] for i in range(0, len(items), chunk_size)]
+    semaphore = asyncio.Semaphore(3)
+
+    async def _one_chunk(chunk):
+        async with semaphore:
+            return await _locate_chunk(chunk, numbered, max_retries=max_retries)
+
+    for located in await asyncio.gather(*(_one_chunk(c) for c in chunks)):
         result.update(located)
 
     # 兜底：任何没有返回的条目按 none 处理
