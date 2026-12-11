@@ -1,0 +1,86 @@
+{
+  "case_id": "real-11-education-lesson",
+  "major": "教育",
+  "submission_name": "202530224014_杨陈宏_教学设计.docx",
+  "description": "教育 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_教学设计",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2a",
+      "key": "课题与课时",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2b",
+      "key": "教材分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2c",
+      "key": "学情分析",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2d",
+      "key": "三维教学目标",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2e",
+      "key": "教学重难点",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2f",
+      "key": "教学过程含时间分配",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2g",
+      "key": "板书设计",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2h",
+      "key": "作业设计",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2i",
+      "key": "教学反思",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3",
+      "key": "教学目标可观测可评价",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "教学过程含学生活动与课堂评价",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "字数不少于1200字",
+      "verdict": "部分达标",
+      "mandatory": true
+    }
+  ]
+}

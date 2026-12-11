@@ -1,0 +1,80 @@
+{
+  "case_id": "real-09-mech-design",
+  "major": "机械",
+  "submission_name": "202530224014_杨陈宏_减速器设计说明书.docx",
+  "description": "机械 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_减速器设计说明书",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "说明书不少于2000字",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "设计任务书",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "电动机选择含功率与转速",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "传动比分配",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3d",
+      "key": "齿轮传动设计与强度校核",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3e",
+      "key": "轴的设计与强度校核",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3f",
+      "key": "轴承与键的选用",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3g",
+      "key": "润滑与密封",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "校核写出公式代入数值与结论",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "附装配图与零件图并注明图号",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "使用国际单位制并标注单位",
+      "verdict": "达标",
+      "mandatory": true
+    }
+  ]
+}

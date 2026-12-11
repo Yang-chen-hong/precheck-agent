@@ -42,13 +42,133 @@ SEVERITY_LABEL = {
 _CHIPS_DEFAULT = ["先改哪个？", "有哪些规则？", "README 怎么写？", "我能交了吗？"]
 
 
-def _answer_core(session: dict, question: str) -> dict:
+# ---------- 闲聊判定（专注模式用） ----------
+
+_CHITCHAT_WORDS = (
+    "你好", "在吗", "哈喽", "嗨", "hi", "hello", "早上好", "下午好", "晚上好",
+    "晚安", "再见", "拜拜", "谢谢", "感谢", "辛苦了", "不错", "挺好",
+    "聊聊天", "闲聊", "讲个笑话", "你是谁", "你叫什么", "几岁",
+)
+
+
+def _is_chitchat(q: str) -> bool:
+    low = q.lower()
+    if any(w in low for w in _CHITCHAT_WORDS):
+        return True
+    # 明显的闲聊意图（推荐影视/游戏、问吃什么、吐槽无聊等），学习场景不要
+    fun_kw = ("电影", "电视剧", "综艺", "游戏", "玩什么", "吃什么", "吃啥", "无聊",
+              "推荐个", "陪我", "聊聊", "说说你", "夸夸")
+    if any(k in q for k in fun_kw):
+        return True
+    return False
+
+
+# ---------- 基础工具问答（时间 / 日期 / 计算 / 换算） ----------
+
+import datetime as _dt
+
+
+def _tool_answer(q: str) -> dict | None:
+    low = q.lower()
+    now = _dt.datetime.now()
+
+    if any(k in q for k in ("几点", "现在时间", "当前时间", "时间")) and not any(
+        k in q for k in ("提醒", "任务", "交")
+    ):
+        return _reply(f"现在是 {now.strftime('%H:%M')}（{now.strftime('%Y年%m月%d日 %A')}）。", chips=["今天星期几？"])
+
+    if any(k in q for k in ("今天几号", "今天日期", "今天是", "日期", "星期几", "周几")):
+        return _reply(f"今天是 {now.strftime('%Y年%m月%d日')}，星期{'一二三四五六日'[now.weekday()]}。")
+
+    if any(k in q for k in ("换算", "等于", "公里", "英里", "摄氏度", "华氏度", "cm", "inch")):
+        return _unit_convert(q)
+
+    # 简单计算：提取两个数字和运算符
+    m = re.match(r"^[\s\d+\-*/.()（）]+$", q)
+    if m and re.search(r"\d", q):
+        return _calc(q)
+
+    return None
+
+
+def _calc(expr: str) -> dict | None:
+    try:
+        safe = expr.replace("（", "(").replace("）", ")")
+        val = eval(safe, {"__builtins__": {}}, {})  # noqa: S307 - 只含数字和运算符
+        return _reply(f"{expr.strip()} = {val}")
+    except Exception:
+        return None
+
+
+def _unit_convert(q: str) -> dict | None:
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*(公里|km|千米)", q, re.I)
+    if m:
+        v = float(m.group(1))
+        return _reply(f"{v} 公里 = {v * 0.621371:.2f} 英里")
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*(英里|mile)", q, re.I)
+    if m:
+        v = float(m.group(1))
+        return _reply(f"{v} 英里 = {v * 1.60934:.2f} 公里")
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*(摄氏度|℃|°c)", q, re.I)
+    if m:
+        v = float(m.group(1))
+        return _reply(f"{v}℃ = {v * 9 / 5 + 32:.1f}℉")
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*(华氏度|℉|°f)", q, re.I)
+    if m:
+        v = float(m.group(1))
+        return _reply(f"{v}℉ = {(v - 32) * 5 / 9:.1f}℃")
+    return None
+
+
+# ---------- 文字辅助路由 ----------
+
+_WRITING_KW = {
+    "润色": ("润色", "改得更好", "改一下文字", "帮我改", "改通顺"),
+    "摘要": ("摘要", "提炼", "总结", "概括", "一句话"),
+    "翻译": ("翻译", "译成英文", "译成中文", "用英语说", "用中文说"),
+    "提纲": ("提纲", "大纲", "目录", "结构", "框架", "分点"),
+    "答辩": ("答辩", "上台讲", "怎么讲", "讲稿", "台词"),
+}
+
+
+def _writing_assist(q: str) -> str | None:
+    for kind, words in _WRITING_KW.items():
+        if any(w in q for w in words):
+            return kind
+    return None
+
+
+
+def _answer_core(session: dict, question: str, mode: str = "chat") -> dict:
     """回答一个追问。返回 {text, code, chips, source}。"""
     q = (question or "").strip()
     if not q:
         return _reply("你想问什么？可以点下面的快捷问题。", chips=_CHIPS_DEFAULT)
 
     low = q.lower()
+
+    # 专注模式：学习外的闲聊先拦一下
+    if mode == "focus" and _is_chitchat(q):
+        return _reply(
+            "现在是专注模式，我只处理作业和学习相关的问题。想闲聊可以先关掉专注模式。",
+            chips=["先改哪个？", "有哪些规则？"],
+        )
+
+    # A) 基础工具：时间 / 日期 / 计算 / 换算（不依赖 LLM，永远能用）
+    tool = _tool_answer(q)
+    if tool:
+        return tool
+
+    # B) 文字辅助：润色 / 摘要 / 翻译 / 提纲 / 答辩话术
+    wa = _writing_assist(q)
+    if wa:
+        text = _llm_answer(session, q, persona="writing")
+        if text:
+            return _reply(text, chips=["再润色一版", "帮我列提纲"], source="模型")
+        return _reply(
+            "润色 / 翻译这类需要模型才能做，现在没配 key。你可以把文字发我，我帮你列结构和要点。",
+            chips=["帮我列提纲"],
+        )
 
     # 0) wrapper 已经把会话切到历史包：这里的上一份/刚才那份就是这一份
     if any(k in q for k in ("上一份", "上一个", "前一份", "前一个", "刚才那份", "刚才那个")):
@@ -92,7 +212,7 @@ def _answer_core(session: dict, question: str) -> dict:
         return _report_guide(session)
 
     # 7) 开放问题 → LLM，失败则兜底
-    text = _llm_answer(session, q)
+    text = _llm_answer(session, q, persona="study")
     if text:
         return _reply(text, chips=_CHIPS_DEFAULT, source="模型")
     return _reply(
@@ -133,7 +253,7 @@ def _names(session: dict) -> str:
     return "、".join(names) if names else session.get("zip_name", "当前这一份")
 
 
-def answer(session: dict, question: str) -> dict:
+def answer(session: dict, question: str, mode: str = "chat") -> dict:
     """回答追问。如果问的是"之前那份包"，先切到那份的上下文再回答。"""
     q = (question or "").strip()
     low = q.lower()
@@ -160,7 +280,7 @@ def answer(session: dict, question: str) -> dict:
             }
             prefix = f"（按你说的「{pkg.get('zip_name')}」回答）\n\n"
 
-    res = _answer_core(session, q)
+    res = _answer_core(session, q, mode=mode)
     if prefix:
         res["text"] = prefix + res["text"]
     return res
@@ -361,6 +481,26 @@ _SYSTEM = (
     "回答控制在 120 字以内；只依据给出的事实回答，事实里没有的就直说不知道。"
 )
 
+_SYSTEM_WRITING = (
+    "你是一个作业写作助手，专门帮大学生润色文字、写摘要、翻译、列提纲、准备答辩话术。"
+    "要求：输出结构清晰、用中文、不要堆砌套话；润色要保留原意，翻译要自然，"
+    "提纲要带层级，答辩话术要口语化、控制在 2 分钟内。如果用户给了文字就直接处理，没给就请他贴上文字。"
+)
+
+_SYSTEM_STUDY = (
+    "你是一个耐心的大学生学习伙伴。回答知识点、讲解概念、解答题目时，"
+    "用大白话、举例子，控制在 150 字以内；不直接给答案，先讲思路。"
+    "遇到生活建议（早睡、专注、心态）时，给 2-3 条具体可做的小事，不说教。"
+)
+
+
+def _persona_system(persona: str) -> str:
+    if persona == "writing":
+        return _SYSTEM_WRITING
+    if persona == "study":
+        return _SYSTEM_STUDY
+    return _SYSTEM
+
 
 def _facts(session: dict) -> str:
     bad = _violated(session)
@@ -381,7 +521,7 @@ def _facts(session: dict) -> str:
     return "\n".join(lines)
 
 
-def _llm_answer(session: dict, question: str) -> str | None:
+def _llm_answer(session: dict, question: str, persona: str = "default") -> str | None:
     try:
         from openai import OpenAI
 
@@ -397,7 +537,7 @@ def _llm_answer(session: dict, question: str) -> str | None:
         resp = client.chat.completions.create(
             model=s.model,
             messages=[
-                {"role": "system", "content": _SYSTEM},
+                {"role": "system", "content": _persona_system(persona)},
                 {"role": "user", "content": f"【本次检查的事实】\n{_facts(session)}\n\n【学生的问题】\n{question}"},
             ],
             temperature=0.3,

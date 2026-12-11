@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from . import __version__
+from .assignment_api import router as assignment_router
 from .chat import answer as chat_answer
 from .chat import build_session
 from .pipeline import findings_to_dict, scan_zip, stats_of
@@ -31,6 +32,7 @@ from .report import render_markdown
 from .router import decide
 
 app = FastAPI(title="Precheck Agent", version=__version__)
+app.include_router(assignment_router)  # 第二条能力线：作业要求检查（/assignment）
 REPORT_DIR = Path("reports")
 SESSION_DIR = REPORT_DIR / "sessions"
 USER_DIR = Path("users")
@@ -291,6 +293,7 @@ def api_check(
 class ChatIn(BaseModel):
     session_id: str
     question: str
+    mode: str = "chat"  # chat / focus
 
 @app.get("/api/sessions")
 def api_sessions(user: str = Depends(current_user)) -> list[dict]:
@@ -349,7 +352,7 @@ def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
         raise HTTPException(status_code=404, detail="会话不存在，请重新上传提交包")
     SESSIONS[payload.session_id] = session
 
-    reply = chat_answer(session, payload.question)
+    reply = chat_answer(session, payload.question, mode=payload.mode)
     session.setdefault("messages", [])
     session["messages"].append({"role": "me", "text": payload.question})
     session["messages"].append({"role": "bot", **reply})
@@ -398,7 +401,7 @@ def _run_agent(zip_path: Path) -> list[dict]:
         toolbox.close()
 
 
-INDEX_HTML = """<!doctype html>
+INDEX_HTML = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -682,6 +685,10 @@ INDEX_HTML = """<!doctype html>
     border-radius:8px;cursor:pointer;font-size:14px;line-height:1;transition:.15s;
   }
   .tbtn:hover{color:var(--fg);border-color:#3a4757;background:var(--panel)}
+  .tbtn.on{color:var(--amber);border-color:rgba(255,176,32,.5);background:rgba(255,176,32,.08)}
+  .msg .x{margin-left:6px;background:transparent;border:1px solid var(--line);color:var(--dim2);
+    border-radius:6px;width:22px;height:22px;flex:none;cursor:pointer;font-size:13px;line-height:1}
+  .msg .x:hover{color:var(--red);border-color:rgba(255,92,92,.5)}
   .tbtn .dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;
     background:var(--red);display:none;box-shadow:0 0 0 2px var(--bg)}
   .tbtn .dot.on{display:block}
@@ -778,6 +785,7 @@ INDEX_HTML = """<!doctype html>
       <div><b>提交包预检</b><span>每个包一次对话</span></div>
     </div>
     <button class="newbtn" id="newChat">＋ 新对话</button>
+    <a class="newbtn" href="/assignment" style="display:block;text-align:center;text-decoration:none;margin-top:8px">作业要求检查 →</a>
     <div class="convs" id="convs"></div>
     <div class="side-foot">历史记录保存在你的账号下，换个浏览器登录也能看到</div>
   </aside>
@@ -788,6 +796,8 @@ INDEX_HTML = """<!doctype html>
       <h1 id="title">新对话</h1>
       <div class="spacer"></div>
       <button class="tbtn" id="themeBtn" title="切换深色 / 浅色">🌙</button>
+      <button class="tbtn" id="focusBtn" title="专注模式（只处理学习相关）">🎯</button>
+      <button class="tbtn" id="noteBtn" title="错题本">📕</button>
       <button class="tbtn" id="taskBtn" title="任务提醒">🔔<i class="dot" id="taskDot"></i></button>
       <span class="who"><span id="whoami"></span>
         <button class="logout" id="logout">退出</button></span>
@@ -854,6 +864,21 @@ INDEX_HTML = """<!doctype html>
     </div>
     <div class="dhint">到点会弹系统通知（首次使用请点允许）。手机想看提醒：同一 WiFi 下用手机打开本机 IP 的 8000 端口并允许通知。</div>
   </aside>
+
+  <!-- 错题本：自动收集每次检查未通过的规则 -->
+  <aside class="drawer" id="noteDrawer">
+    <div class="dhead">
+      <div class="dava">错</div>
+      <div>
+        <div class="nm">错题本</div>
+        <div class="st" id="noteState">自动记录 · 按规则号汇总</div>
+      </div>
+      <button class="dclose" id="noteClose" title="收起">×</button>
+    </div>
+    <div class="dstats" id="noteStats"></div>
+    <div class="msgs" id="noteMsgs"></div>
+    <div class="dhint">每次检查出的「未通过」会自动进这里，方便复盘。点 × 可单条删除。</div>
+  </aside>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -883,7 +908,7 @@ function esc(s){
   return String(s == null ? '' : s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
-function fmt(t){ return esc(t).replace(/\\n/g,'<br>'); }
+function fmt(t){ return esc(t).replace(/\n/g,'<br>'); }
 
 /* ---------- 网络（带登录） ---------- */
 function authH(extra){
@@ -951,7 +976,7 @@ function newChat(){
   renderSide();
   updateHead();
   say(textBubble(
-    '把提交包（.zip）拖进来，或者点左下角 ＋ 选文件。\\n' +
+    '把提交包（.zip）拖进来，或者点左下角 ＋ 选文件。\n' +
     '我检查完会把问题逐条列出来，你还可以继续问我「这条为什么没过」「先改哪个」。',
     {chips:['有哪些规则？','要检查哪些东西？']}
   ));
@@ -1086,6 +1111,7 @@ async function doCheck(file){
     cur = c;
     renderSide(); updateHead();
     renderResult(j);
+    recordNotebook(j, file.name);
     setTimeout(() => ask('先改哪个？', true), 350);
   }catch(err){
     pending.remove();
@@ -1202,15 +1228,15 @@ function exportChecklist(j){
   const rank = {critical:0, warning:1, suggestion:2};
   const bad = j.findings.filter(f => f.violated)
     .sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3));
-  let md = '# 修复清单 · ' + (j.zip || '提交包') + '\\n\\n';
-  md += '生成时间：' + new Date().toLocaleString() + '\\n\\n';
-  if (!bad.length) md += '全部通过，没有需要修的问题。\\n';
+  let md = '# 修复清单 · ' + (j.zip || '提交包') + '\n\n';
+  md += '生成时间：' + new Date().toLocaleString() + '\n\n';
+  if (!bad.length) md += '全部通过，没有需要修的问题。\n';
   bad.forEach((f, i) => {
     const sev = (SEV[f.severity] || {}).label || f.severity;
-    md += '## ' + (i + 1) + '. [' + sev + '] ' + f.rule_id + ' ' + (f.plain || f.desc || '') + '\\n';
-    if (f.evidence) md += '- 问题在哪：`' + f.evidence + '`\\n';
-    if (f.fix) md += '- 怎么改：' + f.fix + '\\n';
-    md += '\\n';
+    md += '## ' + (i + 1) + '. [' + sev + '] ' + f.rule_id + ' ' + (f.plain || f.desc || '') + '\n';
+    if (f.evidence) md += '- 问题在哪：`' + f.evidence + '`\n';
+    if (f.fix) md += '- 怎么改：' + f.fix + '\n';
+    md += '\n';
   });
   const blob = new Blob([md], {type: 'text/markdown;charset=utf-8'});
   const a = document.createElement('a');
@@ -1236,7 +1262,7 @@ async function ask(q, silent){
     const r = await api('/api/chat', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({session_id: cur.sid, question: q})
+      body: JSON.stringify({session_id: cur.sid, question: q, mode: FOCUS ? 'focus' : 'chat'})
     });
     const j = await r.json();
     pending.remove();
@@ -1318,6 +1344,7 @@ $('send').addEventListener('click', () => {
   if (!v) return;
   $('msg').value = '';
   $('msg').style.height = 'auto';
+  tryQuickTask(v);
   ask(v);
 });
 $('msg').addEventListener('keydown', e => {
@@ -1434,6 +1461,141 @@ applyTheme(localStorage.getItem(THEME_KEY) ||
 $('themeBtn').addEventListener('click', () => {
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 });
+
+/* ---------- 专注模式 ---------- */
+let FOCUS = localStorage.getItem('pk_focus') === '1';
+function applyFocus(v, silent){
+  FOCUS = v;
+  localStorage.setItem('pk_focus', v ? '1' : '0');
+  const btn = $('focusBtn');
+  btn.classList.toggle('on', v);
+  btn.title = v ? '专注模式开（再点关闭）' : '专注模式（只处理学习相关）';
+  if (!silent) toast(v ? '专注模式开 · 只回学习相关问题' : '专注模式关');
+}
+applyFocus(FOCUS, true);
+$('focusBtn').addEventListener('click', () => applyFocus(!FOCUS));
+
+/* ---------- 错题本：自动收集未通过规则 ---------- */
+let NOTES = [];
+const noteKey = () => 'pk_notes_' + (ME || 'guest');
+function loadNotebook(){
+  try { NOTES = JSON.parse(localStorage.getItem(noteKey()) || '[]'); }
+  catch (e) { NOTES = []; }
+}
+function saveNotebook(){ localStorage.setItem(noteKey(), JSON.stringify(NOTES)); }
+
+function recordNotebook(j, zip){
+  const bad = (j.findings || []).filter(f => f.violated);
+  if (!bad.length) return;
+  let added = 0;
+  bad.forEach(f => {
+    const existed = NOTES.find(n => n.rule_id === f.rule_id);
+    if (existed){
+      existed.count = (existed.count || 1) + 1;
+      existed.lastAt = Date.now();
+      existed.lastZip = zip;
+    } else {
+      NOTES.unshift({
+        id: Math.random().toString(36).slice(2, 8),
+        rule_id: f.rule_id, title: f.plain || f.desc || '',
+        severity: f.severity, evidence: f.evidence || '', fix: f.fix || '',
+        count: 1, firstAt: Date.now(), lastAt: Date.now(), lastZip: zip
+      });
+      added++;
+    }
+  });
+  saveNotebook();
+  if (added) toast('错题本 +' + added + ' 条（点 📕 查看）');
+}
+
+function renderNotebook(){
+  const box = $('noteMsgs');
+  const stats = $('noteStats');
+  if (!NOTES.length){
+    box.innerHTML = '<div class="msg" style="justify-content:center;text-align:center;color:var(--dim2)">还没有错题，检查一次就会自动记录。</div>';
+    stats.innerHTML = '';
+    return;
+  }
+  const bySev = {critical:0, warning:0, suggestion:0};
+  NOTES.forEach(n => { if (bySev[n.severity] != null) bySev[n.severity]++; });
+  stats.innerHTML = '<span>共 ' + NOTES.length + ' 条</span>' +
+    '<span style="color:var(--red)">必须改 ' + bySev.critical + '</span>' +
+    '<span style="color:var(--amber)">需要改 ' + bySev.warning + '</span>';
+  box.innerHTML = NOTES.map(n =>
+    '<div class="msg">' +
+      '<div class="bubble" style="padding:11px 13px">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px">' +
+          '<b>' + n.rule_id + '</b>' +
+          '<span style="font-size:11px;color:var(--dim2)">出现 ' + n.count + ' 次</span>' +
+        '</div>' +
+        '<div style="font-size:12.5px;margin-top:3px">' + esc(n.title) + '</div>' +
+        (n.evidence ? '<div style="font-size:11.5px;color:var(--dim);margin-top:4px">位置：' + esc(n.evidence) + '</div>' : '') +
+        (n.fix ? '<div style="font-size:11.5px;color:var(--dim);margin-top:2px">怎么改：' + esc(n.fix) + '</div>' : '') +
+        '<div style="font-size:10.5px;color:var(--dim2);margin-top:5px">最近：' + esc(n.lastZip || '') + ' · ' + new Date(n.lastAt).toLocaleDateString() + '</div>' +
+      '</div>' +
+      '<button class="x" data-ndel="' + n.id + '" title="删除">×</button>' +
+    '</div>'
+  ).join('');
+}
+
+function toggleNoteDrawer(open){
+  const d = $('noteDrawer');
+  const next = (open === undefined) ? !d.classList.contains('on') : open;
+  d.classList.toggle('on', next);
+  if (next) renderNotebook();
+}
+$('noteBtn').addEventListener('click', () => toggleNoteDrawer());
+$('noteClose').addEventListener('click', () => toggleNoteDrawer(false));
+$('noteMsgs').addEventListener('click', e => {
+  const del = e.target.closest('[data-ndel]');
+  if (del){
+    NOTES = NOTES.filter(n => n.id !== del.dataset.ndel);
+    saveNotebook(); renderNotebook();
+  }
+});
+
+/* ---------- 待办快速录入：随口说一句自动建任务 ---------- */
+function tryQuickTask(q){
+  /* 匹配：明天/后天/下周一/12月15日/周五 要交/交 XX */
+  const m = q.match(/(明天|后天|大后天|今天|今晚|明早|下周[一二三四五六日天]|周[一二三四五六日天]|本周五|\d{1,2}月\d{1,2}[日号]|\d{1,2}\/\d{1,2})[^\n，。]*(?:要交|交|完成|做|写|交作业)([^\n，。]+)/);
+  if (!m) return false;
+  const when = m[1], what = (m[2] || '').trim();
+  if (!what) return false;
+  const ts = parseWhen(when);
+  if (!ts) return false;
+  TASKS.push({
+    id: Math.random().toString(36).slice(2, 8), title: '交 ' + what, dueAt: ts,
+    done: false, notified: false, preNotified: false, preMin: 10, repeat: 'none', createdAt: Date.now()
+  });
+  saveTasks();
+  toast('已加到小预：' + fmtDue(ts) + ' 交 ' + what);
+  return true;
+}
+function parseWhen(when){
+  const d = new Date();
+  if (when === '今天' || when === '今晚'){ d.setHours(22,0,0,0); if (d.getTime() <= Date.now()) d.setDate(d.getDate()+1); }
+  else if (when === '明天' || when === '明早'){ d.setDate(d.getDate()+1); d.setHours(when==='明早'?8:20,0,0,0); }
+  else if (when === '后天'){ d.setDate(d.getDate()+2); d.setHours(20,0,0,0); }
+  else if (when === '大后天'){ d.setDate(d.getDate()+3); d.setHours(20,0,0,0); }
+  else {
+    const wm = when.match(/下周?([一二三四五六日天])/);
+    if (wm){
+      const map = {'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'日':0,'天':0};
+      const target = map[wm[1]];
+      let diff = (target - d.getDay() + 7) % 7;
+      if (diff === 0) diff = 7;
+      if (when.startsWith('下周')) diff += 7;
+      d.setDate(d.getDate() + diff); d.setHours(20,0,0,0);
+    } else {
+      const dm = when.match(/(\d{1,2})[月\/](\d{1,2})/);
+      if (dm){
+        d.setMonth(parseInt(dm[1])-1, parseInt(dm[2])); d.setHours(20,0,0,0);
+        if (d.getTime() < Date.now()) d.setFullYear(d.getFullYear()+1);
+      } else return null;
+    }
+  }
+  return d.getTime();
+}
 
 /* ---------- 任务提醒：小预 ---------- */
 let TASKS = [];
@@ -1674,6 +1836,7 @@ setInterval(() => { fireDue(); renderTasks(); }, 20000);
 async function boot(){
   updateHead();
   loadTasks();
+  loadNotebook();
   renderTasks();
   try{
     await loadConvs();

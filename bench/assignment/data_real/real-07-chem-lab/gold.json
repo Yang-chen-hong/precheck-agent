@@ -1,0 +1,74 @@
+{
+  "case_id": "real-07-chem-lab",
+  "major": "化学",
+  "submission_name": "实验报告.docx",
+  "description": "化学 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_实验名称",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "报告不少于800字",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "实验目的",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "原理含反应方程式",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "试剂与仪器",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3d",
+      "key": "实验步骤",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3e",
+      "key": "数据记录与处理",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3f",
+      "key": "结果讨论",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3g",
+      "key": "注意事项",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "至少3次平行并计算相对平均偏差",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "反应方程式配平",
+      "verdict": "部分达标",
+      "mandatory": true
+    }
+  ]
+}

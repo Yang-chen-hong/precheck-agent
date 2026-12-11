@@ -1,0 +1,74 @@
+{
+  "case_id": "real-06-physics-lab",
+  "major": "物理",
+  "submission_name": "202530224014_杨陈宏_物理实验报告.docx",
+  "description": "物理 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_实验名称",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2a",
+      "key": "实验目的",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2b",
+      "key": "实验原理含公式",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2c",
+      "key": "实验器材与步骤",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2d",
+      "key": "数据记录表格",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2e",
+      "key": "数据处理含不确定度",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2f",
+      "key": "误差分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2g",
+      "key": "结论",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "不确定度给出A类与B类并合成",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "结论与理论值比较给出相对误差",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "手写数据拍照附在末尾",
+      "verdict": "缺失",
+      "mandatory": true
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "case_id": "real-02-law-case",
+  "major": "法学",
+  "submission_name": "案例分析报告_终稿.docx",
+  "description": "法学 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_案例分析",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "报告不少于1200字",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "案情摘要客观概括",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "争议焦点至少两点",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "法律分析援引法条说明理由",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3d",
+      "key": "结论明确责任承担",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "至少引用2条现行法条并写序号",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "不得复制裁判文书超过200字",
+      "verdict": "达标",
+      "mandatory": false
+    },
+    {
+      "item_id": "R6",
+      "key": "参考文献至少2篇",
+      "verdict": "缺失",
+      "mandatory": true
+    }
+  ]
+}
