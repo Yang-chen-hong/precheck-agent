@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -35,6 +35,7 @@ app = FastAPI(title="Precheck Agent", version=__version__)
 app.include_router(assignment_router)  # 第二条能力线：作业要求检查（/assignment）
 REPORT_DIR = Path("reports")
 SESSION_DIR = REPORT_DIR / "sessions"
+MATERIAL_DIR = Path("materials")
 USER_DIR = Path("users")
 
 # 登录态：token -> 用户名。进程内即可，重启后重新登录。
@@ -369,12 +370,150 @@ def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
     return reply
 
 
+@app.post("/api/chat/stream")
+async def api_chat_stream(payload: ChatIn, user: str = Depends(current_user)):
+    """流式追问（SSE）。作业检查会话走模型+工具，逐字吐出；其他会话一次性输出。"""
+    session = SESSIONS.get(payload.session_id) or _load_session(user, payload.session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    session.setdefault("messages", [])
+    SESSIONS[payload.session_id] = session
+
+    headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+    def sse(obj):
+        return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+    if not session.get("assignment"):
+        reply = chat_answer(session, payload.question, mode=payload.mode)
+
+        async def gen_plain():
+            yield sse({"delta": reply.get("text", "")})
+            yield sse({"done": True, "chips": reply.get("chips"), "source": reply.get("source")})
+            session["messages"].append({"role": "me", "text": payload.question})
+            session["messages"].append({"role": "bot", **reply})
+            _persist_session(user, payload.session_id, session)
+
+        return StreamingResponse(gen_plain(), media_type="text/event-stream", headers=headers)
+
+    from .assignment_chat import stream_answer
+
+    async def gen_assign():
+        chunks: list[str] = []
+        async for piece in stream_answer(session, payload.question):
+            if piece.get("delta"):
+                chunks.append(piece["delta"])
+            yield sse(piece)
+        text = "".join(chunks)
+        session["messages"].append({"role": "me", "text": payload.question})
+        session["messages"].append(
+            {
+                "role": "bot",
+                "text": text,
+                "chips": ["先改哪个？", "R3 为什么不合格？", "帮我补一段结论"],
+                "source": "模型",
+            }
+        )
+        _persist_session(user, payload.session_id, session)
+
+    return StreamingResponse(gen_assign(), media_type="text/event-stream", headers=headers)
+
+
 @app.get("/api/report/{report_id}", response_class=PlainTextResponse)
 def api_report(report_id: str) -> str:
     path = REPORT_DIR / f"{report_id}.md"
     if not path.exists():
         raise HTTPException(status_code=404, detail="报告不存在")
     return path.read_text(encoding="utf-8")
+
+
+# ---------- 资料总结：课件 / 通知 → 笔记 ----------
+
+def _user_material_dir(user: str) -> Path:
+    d = MATERIAL_DIR / _safe_name(user)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+@app.post("/api/material")
+def api_material_upload(
+    file: UploadFile = File(...),
+    user: str = Depends(current_user),
+) -> dict:
+    """上传课件或通知，抽出文字并生成重点笔记。"""
+    from .materials import make_note
+
+    name = file.filename or "资料"
+    suffix = Path(name).suffix.lower()
+    allowed = {".pdf", ".docx", ".pptx", ".txt", ".md", ".csv"}
+    if suffix not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=f"暂不支持 {suffix or '该格式'}，可用：PDF / Word / PPT / txt / md",
+        )
+
+    mid = uuid.uuid4().hex[:12]
+    with tempfile.TemporaryDirectory(prefix="precheck-mat-") as tmp:
+        path = Path(tmp) / f"upload{suffix}"
+        path.write_bytes(file.file.read())
+        try:
+            note = make_note(path, name)
+        except Exception as exc:  # noqa: BLE001 - 坏文件当输入错误
+            raise HTTPException(status_code=400, detail=f"解析失败：{type(exc).__name__}: {exc}") from exc
+
+    note["id"] = mid
+    note["ts"] = int(time.time() * 1000)
+    (_user_material_dir(user) / f"{mid}.json").write_text(
+        json.dumps(note, ensure_ascii=False), encoding="utf-8"
+    )
+    return note
+
+
+@app.get("/api/materials")
+def api_materials(user: str = Depends(current_user)) -> dict:
+    out = []
+    for p in _user_material_dir(user).glob("*.json"):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        out.append({
+            "id": d.get("id") or p.stem,
+            "title": d.get("title", ""),
+            "summary": d.get("summary", ""),
+            "points": len(d.get("points") or []),
+            "chars": d.get("chars", 0),
+            "engine": d.get("engine", ""),
+            "ts": d.get("ts", 0),
+        })
+    out.sort(key=lambda x: -x.get("ts", 0))
+    return {"items": out}
+
+
+@app.get("/api/material/{mid}")
+def api_material_get(mid: str, user: str = Depends(current_user)) -> dict:
+    path = _user_material_dir(user) / f"{mid}.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.delete("/api/material/{mid}")
+def api_material_delete(mid: str, user: str = Depends(current_user)) -> dict:
+    path = _user_material_dir(user) / f"{mid}.json"
+    if path.exists():
+        path.unlink()
+    return {"ok": True}
+
+
+@app.get("/api/material/{mid}/md", response_class=PlainTextResponse)
+def api_material_md(mid: str, user: str = Depends(current_user)) -> str:
+    from .materials import note_to_md
+
+    path = _user_material_dir(user) / f"{mid}.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    return note_to_md(json.loads(path.read_text(encoding="utf-8")))
 
 
 # ---------- 语义层（按需延迟导入，没装 key 也不影响规则层） ----------
@@ -415,7 +554,7 @@ INDEX_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>提交包预检助手 · 交之前先聊一遍</title>
+<title>学生工作台 · 作业 · 资料 · 课表 · 复盘</title>
 <style>
   :root{
     --bg:#0B0F14; --panel:#141B24; --panel2:#1B232E; --line:#26303D;
@@ -763,9 +902,65 @@ INDEX_HTML = r"""<!doctype html>
     transition:.22s;box-shadow:0 12px 30px var(--shadow);max-width:86vw;
   }
   .toast.on{opacity:1;transform:translate(-50%,0)}
+  /* ---------- 平台导航 ---------- */
+  .nav{display:flex;flex-direction:column;gap:2px;margin:2px 0 10px}
+  .nv{display:flex;align-items:center;gap:9px;border:0;background:transparent;color:var(--dim);
+      border-radius:9px;padding:8px 10px;font:inherit;font-size:13px;cursor:pointer;text-align:left;transition:.15s}
+  .nv i{font-style:normal;font-size:14px;width:18px;text-align:center}
+  .nv:hover{background:var(--panel);color:var(--fg)}
+  .nv.on{background:var(--panel2);color:var(--fg);font-weight:600}
+
+  /* ---------- 视图 ---------- */
+  .view{flex:1;min-height:0;display:none;flex-direction:column}
+  .view.on{display:flex}
+  .vhead{padding:20px 28px 8px;flex:none}
+  .vhead h2{margin:0;font-size:17px;font-weight:650;letter-spacing:.2px}
+  .vhead p{margin:5px 0 0;color:var(--dim);font-size:12.5px}
+  .vbody{flex:1;min-height:0;overflow-y:auto;padding:8px 28px 28px}
+
+  .drop{border:1.5px dashed var(--line);border-radius:16px;padding:24px;text-align:center;
+        color:var(--dim);cursor:pointer;transition:.18s;background:var(--panel)}
+  .drop:hover,.drop.hot{border-color:var(--amber);background:rgba(255,176,32,.05)}
+  .drop .dico{font-size:24px;margin-bottom:6px}
+  .drop .dt{font-size:14px;font-weight:600;color:var(--fg)}
+  .drop .ds{font-size:12px;margin-top:4px;color:var(--dim2)}
+
+  .cards{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+  .card{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:14px 16px;transition:.15s}
+  .card h3{margin:0;font-size:14px;font-weight:650;display:flex;align-items:center;gap:8px;
+           justify-content:space-between;line-height:1.5}
+  .card .sub{color:var(--dim);font-size:12.5px;margin-top:5px;line-height:1.65}
+  .card ul{margin:9px 0 0;padding-left:18px;font-size:13px;line-height:1.8}
+  .card .acts{display:flex;gap:8px;margin-top:11px;flex-wrap:wrap}
+  .lb{border:1px solid var(--line);background:transparent;color:var(--dim);border-radius:8px;
+      padding:5px 11px;font:inherit;font-size:12px;cursor:pointer;transition:.15s}
+  .lb:hover{color:var(--fg);border-color:var(--amber)}
+  .lb.danger:hover{color:var(--red);border-color:var(--red)}
+  .tag{font-size:10.5px;padding:1px 7px;border-radius:99px;background:var(--panel2);color:var(--dim);
+       white-space:nowrap;font-weight:400}
+
+  .sc-form{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .sc-form input,.sc-form select{background:var(--panel);border:1px solid var(--line);color:var(--fg);
+      border-radius:10px;padding:8px 11px;font:inherit;font-size:13px;outline:none}
+  .sc-form input:focus,.sc-form select:focus{border-color:var(--amber)}
+  .sc-form input[type=time]{width:112px}
+  .sc-free{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+  .sc-free h4,.sc-day h4{margin:0 0 8px;font-size:13px;color:var(--dim);font-weight:600}
+  .slots{display:flex;flex-wrap:wrap;gap:7px}
+  .slot{font-size:12px;padding:4px 10px;border-radius:99px;background:rgba(61,220,151,.13);color:var(--green)}
+  .slot.none{background:rgba(255,92,92,.12);color:var(--red)}
+  .sc-day{margin-bottom:10px}
+  .sc-day h4{color:var(--fg)}
+  .sc-course{display:flex;justify-content:space-between;gap:10px;font-size:13px;align-items:center;
+      padding:7px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);margin-bottom:6px}
+  .sc-course span{color:var(--dim);font-size:12px}
+  .mrow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px}
+
   @media(max-width:820px){
     .drawer{width:100%;max-width:100%}
     .tbtn{width:30px;height:30px}
+    .vhead{padding:14px 16px 6px}
+    .vbody{padding:6px 16px 20px}
   }
 </style>
 </head>
@@ -773,8 +968,8 @@ INDEX_HTML = r"""<!doctype html>
 
 <div class="login" id="login">
   <div class="lcard">
-    <div class="logo">检</div>
-    <h2>提交包预检助手</h2>
+    <div class="logo">学</div>
+    <h2>学生工作台</h2>
     <p class="lsub">登录后查看自己的检查记录</p>
     <div class="ltabs">
       <button class="on" data-mode="login">登录</button>
@@ -791,9 +986,15 @@ INDEX_HTML = r"""<!doctype html>
 <div class="shell">
   <aside class="side" id="side">
     <div class="side-head">
-      <div class="logo">检</div>
-      <div><b>提交包预检</b><span>每个包一次对话</span></div>
+      <div class="logo">学</div>
+      <div><b>学生工作台</b><span>作业 · 资料 · 课表 · 复盘</span></div>
     </div>
+    <nav class="nav" id="nav">
+      <button class="nv on" data-view="chat"><i>💬</i>对话</button>
+      <button class="nv" data-view="notes"><i>📚</i>资料总结</button>
+      <button class="nv" data-view="schedule"><i>🗓</i>课表</button>
+      <button class="nv" data-view="mistakes"><i>📕</i>错题本</button>
+    </nav>
     <button class="newbtn" id="newChat">＋ 新对话</button>
     <div class="convs" id="convs"></div>
     <div class="side-foot">历史记录保存在你的账号下，换个浏览器登录也能看到</div>
@@ -813,24 +1014,84 @@ INDEX_HTML = r"""<!doctype html>
       <a class="report-link" id="reportLink" href="#" target="_blank">完整报告</a>
     </div>
 
-    <main class="chat" id="chat">
-      <div class="inner" id="inner"></div>
-    </main>
+    <section class="view on" id="view-chat">
+      <main class="chat" id="chat">
+        <div class="inner" id="inner"></div>
+      </main>
 
-    <footer class="composer">
-      <div class="inner">
-        <div class="inputbar">
-          <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
-          <input type="file" id="file" accept=".zip" hidden>
-          <textarea id="msg" rows="1" placeholder="问我任何问题，或拖个 .zip 让我检查提交包"></textarea>
-          <button class="send" id="send">发送</button>
+      <footer class="composer">
+        <div class="inner">
+          <div class="inputbar">
+            <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
+            <input type="file" id="file" accept=".zip" hidden>
+            <textarea id="msg" rows="1" placeholder="问我任何问题，或拖个 .zip 让我检查提交包"></textarea>
+            <button class="send" id="send">发送</button>
+          </div>
+          <div class="meta-row">
+            <label><input type="checkbox" id="deep"> 深入检查（让 AI 读报告正文，约 7 秒）</label>
+            <span class="fname" id="fname"></span>
+          </div>
         </div>
-        <div class="meta-row">
-          <label><input type="checkbox" id="deep"> 深入检查（让 AI 读报告正文，约 7 秒）</label>
-          <span class="fname" id="fname"></span>
-        </div>
+      </footer>
+    </section>
+
+    <!-- 资料总结 -->
+    <section class="view" id="view-notes">
+      <div class="vhead">
+        <h2>资料总结</h2>
+        <p>传课件、通知、讲义，自动提炼重点和待办，可导出 Markdown</p>
       </div>
-    </footer>
+      <div class="vbody">
+        <div class="drop" id="matDrop">
+          <div class="dico">📄</div>
+          <div class="dt">拖文件到这里，或点击选择</div>
+          <div class="ds">支持 PDF / Word / PPT / txt / md</div>
+        </div>
+        <input type="file" id="matFile" hidden accept=".pdf,.docx,.pptx,.txt,.md,.csv">
+        <div class="cards" id="matCards"></div>
+      </div>
+    </section>
+
+    <!-- 课表 -->
+    <section class="view" id="view-schedule">
+      <div class="vhead">
+        <h2>课表</h2>
+        <p>录入课程，自动算出空闲时段，安排作业时避开上课</p>
+      </div>
+      <div class="vbody">
+        <div class="sc-form">
+          <input id="scName" placeholder="课程名，如 数据结构">
+          <select id="scDay">
+            <option value="1">周一</option><option value="2">周二</option>
+            <option value="3">周三</option><option value="4">周四</option>
+            <option value="5">周五</option><option value="6">周六</option>
+            <option value="7">周日</option>
+          </select>
+          <input id="scStart" type="time" value="08:00">
+          <input id="scEnd" type="time" value="09:40">
+          <input id="scPlace" placeholder="地点">
+          <button class="lb" id="scAdd">添加课程</button>
+        </div>
+        <div class="sc-free" id="scFree"></div>
+        <div id="scList"></div>
+      </div>
+    </section>
+
+    <!-- 错题本 -->
+    <section class="view" id="view-mistakes">
+      <div class="vhead">
+        <h2>错题本</h2>
+        <p>每次检查没过的地方自动收进来，可以生成复盘清单或导出复习</p>
+      </div>
+      <div class="vbody">
+        <div class="mrow">
+          <button class="lb" id="mkReview">生成复盘清单</button>
+          <button class="lb" id="mkExport">导出 Markdown</button>
+          <button class="lb danger" id="mkClear">清空</button>
+        </div>
+        <div class="cards" id="mkList"></div>
+      </div>
+    </section>
   </div>
 
   <!-- 任务提醒：微信好友式抽屉 -->
@@ -938,7 +1199,7 @@ function renderRow(m){
   const row = document.createElement('div');
   row.className = 'row' + (m.role === 'me' ? ' me' : '');
   row.innerHTML =
-    '<div class="avatar">' + (m.role === 'me' ? '我' : '检') + '</div>' +
+    '<div class="avatar">' + (m.role === 'me' ? '我' : '学') + '</div>' +
     '<div class="body' + (m.wide ? ' wide' : '') + '">' + m.html + '</div>';
   inner.appendChild(row);
   return row;
@@ -953,7 +1214,7 @@ function me(html){ return push({role:'me', html:html}); }
 function temp(html){
   const row = document.createElement('div');
   row.className = 'row';
-  row.innerHTML = '<div class="avatar">检</div><div class="body">' + html + '</div>';
+  row.innerHTML = '<div class="avatar">学</div><div class="body">' + html + '</div>';
   inner.appendChild(row); scrollBottom();
   return row;
 }
@@ -983,6 +1244,7 @@ function newChat(){
   cur = null;
   localStorage.removeItem('pk_chat_sid');
   inner.innerHTML = '';
+  showView('chat');
   renderSide();
   updateHead();
   addEmpty();
@@ -1007,6 +1269,7 @@ async function openConv(sid){
   const c = convs.find(x => x.sid === sid);
   if (!c) return;
   cur = c;
+  showView('chat');
   inner.innerHTML = '';
   renderSide();
   updateHead();
@@ -1700,7 +1963,7 @@ function notify(title, line){
   if (window.Notification && Notification.permission === 'granted'){
     try {
       new Notification(title, {
-        body: line + ' · 来自提交包预检助手',
+        body: line + ' · 来自学生工作台',
         requireInteraction: false
       });
     } catch (e) {}
@@ -1844,11 +2107,291 @@ $('msgs').addEventListener('click', e => {
 
 setInterval(() => { fireDue(); renderTasks(); }, 20000);
 
+/* ---------- 平台视图切换 ---------- */
+const VIEW_TITLE = {chat:'新对话', notes:'资料总结', schedule:'课表', mistakes:'错题本'};
+let VIEW = 'chat';
+
+function showView(v){
+  VIEW = v;
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'view-' + v));
+  document.querySelectorAll('#nav .nv').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  if (v === 'chat') updateHead();
+  else $('title').textContent = VIEW_TITLE[v] || '';
+  if (v === 'notes') loadMaterials();
+  if (v === 'schedule') renderSchedule();
+  if (v === 'mistakes') renderMistakes();
+}
+$('nav').addEventListener('click', e => {
+  const b = e.target.closest('.nv');
+  if (b) showView(b.dataset.view);
+});
+
+function downloadMd(name, text){
+  const blob = new Blob([text], {type:'text/markdown;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+function fmtDT(ts){
+  const d = new Date(ts || Date.now());
+  return (d.getMonth()+1) + '/' + d.getDate() + ' ' +
+         String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+
+/* ---------- 资料总结 ---------- */
+let MATS = [];
+
+async function loadMaterials(){
+  try{
+    const r = await api('/api/materials');
+    const j = await r.json();
+    MATS = j.items || [];
+  }catch(e){ MATS = []; }
+  renderMaterials();
+}
+
+function renderMaterials(){
+  const box = $('matCards');
+  if (!MATS.length){
+    box.innerHTML = '<div style="color:var(--dim2);font-size:12.5px;padding:8px 2px">还没有资料，传一份课件试试。</div>';
+    return;
+  }
+  box.innerHTML = MATS.map(m =>
+    '<div class="card">' +
+      '<h3><span>' + esc(m.title || '未命名') + '</span>' +
+        '<span class="tag">' + (m.points || 0) + ' 条重点</span></h3>' +
+      '<div class="sub">' + esc(m.summary || '') + '</div>' +
+      '<div class="acts">' +
+        '<button class="lb" data-mview="' + m.id + '">查看重点</button>' +
+        '<button class="lb" data-mmd="' + m.id + '">导出 Markdown</button>' +
+        '<button class="lb danger" data-mdel="' + m.id + '">删除</button>' +
+        '<span class="tag">' + esc(m.engine || '') + ' · ' + fmtDT(m.ts) + '</span>' +
+      '</div>' +
+      '<div id="det-' + m.id + '" style="display:none"></div>' +
+    '</div>'
+  ).join('');
+}
+
+async function uploadMaterial(file){
+  const fd = new FormData();
+  fd.append('file', file);
+  $('matCards').innerHTML = '<div style="color:var(--dim);font-size:13px;padding:10px 2px">正在解析并提炼重点…</div>';
+  try{
+    const r = await api('/api/material', {method:'POST', body: fd});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || '解析失败');
+    toast('已生成笔记：' + (j.points || []).length + ' 条重点');
+  }catch(e){
+    toast('失败：' + e.message);
+  }
+  await loadMaterials();
+}
+
+async function toggleMatDetail(id){
+  const d = $('det-' + id);
+  if (!d) return;
+  if (d.style.display !== 'none'){ d.style.display = 'none'; return; }
+  d.style.display = 'block';
+  d.innerHTML = '<div style="color:var(--dim);font-size:12.5px">读取中…</div>';
+  try{
+    const r = await api('/api/material/' + id);
+    const n = await r.json();
+    let html = '';
+    if (n.summary) html += '<div class="sub" style="margin-top:10px">' + esc(n.summary) + '</div>';
+    if ((n.points || []).length)
+      html += '<ul>' + n.points.map(p => '<li>' + esc(p) + '</li>').join('') + '</ul>';
+    if ((n.keywords || []).length)
+      html += '<div style="margin-top:9px;font-size:12px;color:var(--dim)">关键词：' +
+              esc(n.keywords.join(' · ')) + '</div>';
+    if ((n.todos || []).length)
+      html += '<div style="margin-top:9px;font-size:12.5px">待办：<ul>' +
+              n.todos.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div>';
+    d.innerHTML = html;
+  }catch(e){
+    d.innerHTML = '<div style="color:var(--red);font-size:12.5px">读取失败：' + esc(e.message) + '</div>';
+  }
+}
+
+$('matDrop').addEventListener('click', () => $('matFile').click());
+$('matFile').addEventListener('change', e => {
+  if (e.target.files[0]) uploadMaterial(e.target.files[0]);
+  e.target.value = '';
+});
+['dragenter','dragover'].forEach(ev => $('matDrop').addEventListener(ev, e => {
+  e.preventDefault(); $('matDrop').classList.add('hot');
+}));
+['dragleave','drop'].forEach(ev => $('matDrop').addEventListener(ev, e => {
+  e.preventDefault(); $('matDrop').classList.remove('hot');
+}));
+$('matDrop').addEventListener('drop', e => {
+  const f = e.dataTransfer.files[0];
+  if (f) uploadMaterial(f);
+});
+$('matCards').addEventListener('click', async e => {
+  const v = e.target.closest('[data-mview]');
+  const m = e.target.closest('[data-mmd]');
+  const d = e.target.closest('[data-mdel]');
+  if (v) return toggleMatDetail(v.dataset.mview);
+  if (m){
+    const r = await api('/api/material/' + m.dataset.mmd + '/md');
+    downloadMd('笔记_' + m.dataset.mmd + '.md', await r.text());
+    return;
+  }
+  if (d){
+    await api('/api/material/' + d.dataset.mdel, {method:'DELETE'});
+    toast('已删除');
+    loadMaterials();
+  }
+});
+
+/* ---------- 课表 ---------- */
+const DAY_NAME = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+let SC = [];
+const scKey = () => 'pk_schedule_' + (ME || 'guest');
+
+function loadSchedule(){
+  try{ SC = JSON.parse(localStorage.getItem(scKey()) || '[]'); }
+  catch(e){ SC = []; }
+}
+function saveSchedule(){ localStorage.setItem(scKey(), JSON.stringify(SC)); }
+
+function toMin(t){
+  const p = String(t || '00:00').split(':');
+  return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
+}
+function toHM(m){ return String(Math.floor(m / 60)).padStart(2,'0') + ':' + String(m % 60).padStart(2,'0'); }
+
+function freeSlots(day){
+  const DAY_START = 8 * 60, DAY_END = 22 * 60;
+  const busy = SC.filter(c => +c.day === day)
+                 .map(c => [toMin(c.start), toMin(c.end)])
+                 .sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let cur = DAY_START;
+  busy.forEach(([s, e]) => {
+    if (s - cur >= 60) gaps.push([cur, s]);
+    cur = Math.max(cur, e);
+  });
+  if (DAY_END - cur >= 60) gaps.push([cur, DAY_END]);
+  return gaps;
+}
+
+function renderSchedule(){
+  const today = new Date().getDay() || 7;   // 1=周一 … 7=周日
+  const slots = freeSlots(today);
+  $('scFree').innerHTML =
+    '<h4>今天（' + DAY_NAME[today] + '）的空闲时段</h4>' +
+    (slots.length
+      ? '<div class="slots">' + slots.map(([a, b]) =>
+          '<span class="slot">' + toHM(a) + ' – ' + toHM(b) + '</span>').join('') + '</div>'
+      : '<div class="slots"><span class="slot none">今天排满了，早点睡</span></div>');
+
+  const box = $('scList');
+  if (!SC.length){
+    box.innerHTML = '<div style="color:var(--dim2);font-size:12.5px">还没有课程，先在上面添加。</div>';
+    return;
+  }
+  let html = '';
+  for (let d = 1; d <= 7; d++){
+    const items = SC.filter(c => +c.day === d).sort((a, b) => toMin(a.start) - toMin(b.start));
+    if (!items.length) continue;
+    html += '<div class="sc-day"><h4>' + DAY_NAME[d] + '</h4>' +
+      items.map(c =>
+        '<div class="sc-course"><b>' + esc(c.name) + '</b>' +
+          '<span>' + esc(c.start) + '–' + esc(c.end) +
+            (c.place ? ' · ' + esc(c.place) : '') + '　' +
+            '<button class="lb" data-scdel="' + c.id + '" style="padding:1px 8px">删</button>' +
+          '</span></div>'
+      ).join('') + '</div>';
+  }
+  box.innerHTML = html;
+}
+
+$('scAdd').addEventListener('click', () => {
+  const name = $('scName').value.trim();
+  if (!name) return toast('先填课程名');
+  const start = $('scStart').value || '08:00';
+  const end = $('scEnd').value || '09:40';
+  if (toMin(end) <= toMin(start)) return toast('下课时间要晚于上课时间');
+  SC.push({
+    id: Math.random().toString(36).slice(2, 8),
+    name, day: +$('scDay').value, start, end, place: $('scPlace').value.trim()
+  });
+  saveSchedule();
+  $('scName').value = ''; $('scPlace').value = '';
+  renderSchedule();
+  toast('已添加');
+});
+$('scList').addEventListener('click', e => {
+  const b = e.target.closest('[data-scdel]');
+  if (!b) return;
+  SC = SC.filter(c => c.id !== b.dataset.scdel);
+  saveSchedule();
+  renderSchedule();
+});
+
+/* ---------- 错题本（复盘） ---------- */
+function renderMistakes(){
+  const box = $('mkList');
+  if (!NOTES.length){
+    box.innerHTML = '<div style="color:var(--dim2);font-size:12.5px">还没有错题。上传提交包检查一次，没过的地方会自动收进来。</div>';
+    return;
+  }
+  box.innerHTML = NOTES.map(n =>
+    '<div class="card">' +
+      '<h3><span>' + esc(n.rule_id) + ' · ' + esc(n.title) + '</span>' +
+        '<span class="tag">出现 ' + (n.count || 1) + ' 次</span></h3>' +
+      (n.evidence ? '<div class="sub">位置：' + esc(n.evidence) + '</div>' : '') +
+      (n.fix ? '<div class="sub">怎么改：' + esc(n.fix) + '</div>' : '') +
+      '<div class="acts"><span class="tag">最近：' + esc(n.lastZip || '') + ' · ' +
+        new Date(n.lastAt).toLocaleDateString() + '</span></div>' +
+    '</div>'
+  ).join('');
+}
+
+function mistakesMd(review){
+  let md = review ? '# 错题复盘清单\n\n' : '# 错题本\n\n';
+  NOTES.forEach((n, i) => {
+    md += '## ' + (i + 1) + '. ' + n.rule_id + ' ' + (n.title || '') + '\n';
+    md += '- 出现次数：' + (n.count || 1) + '\n';
+    if (n.evidence) md += '- 上次位置：`' + n.evidence + '`\n';
+    if (n.fix) md += '- 正确做法：' + n.fix + '\n';
+    if (review){
+      md += '- [ ] 这条为什么没过？\n';
+      md += '- [ ] 下次怎么避免？\n';
+      md += '- [ ] 自己复述一遍正确的做法：\n';
+    }
+    md += '\n';
+  });
+  return md;
+}
+
+$('mkReview').addEventListener('click', () => {
+  if (!NOTES.length) return toast('还没有错题');
+  downloadMd('错题复盘清单.md', mistakesMd(true));
+  toast('复盘清单已下载');
+});
+$('mkExport').addEventListener('click', () => {
+  if (!NOTES.length) return toast('还没有错题');
+  downloadMd('错题本.md', mistakesMd(false));
+  toast('已导出');
+});
+$('mkClear').addEventListener('click', () => {
+  if (!NOTES.length) return toast('本来就是空的');
+  if (!confirm('清空全部错题记录？不可恢复。')) return;
+  NOTES = [];
+  saveNotebook();
+  renderMistakes();
+  toast('已清空');
+});
+
 /* ---------- 启动 ---------- */
 async function boot(){
   updateHead();
   loadTasks();
   loadNotebook();
+  loadSchedule();
   renderTasks();
   try{
     await loadConvs();

@@ -455,6 +455,140 @@ async def _tool_loop(session: dict, question: str) -> dict:
     return _reply("这个问题查了几轮还没结论，换个问法试试？", source="模型")
 
 
+async def stream_answer(session: dict, question: str):
+    """流式版 answer：产出 {"delta": str} 与末尾 {"done": True, ...}。
+
+    工具轮次不流式（需要完整 JSON 才能解析），只把最终那段自然语言流式吐出来；
+    三类确定性回答直接一次性吐出（本来就是 0 秒）。
+    """
+    deterministic = _deterministic(session, question)
+    if deterministic is not None:
+        yield {"delta": deterministic["text"]}
+        yield {"done": True, "chips": deterministic.get("chips"), "source": deterministic.get("source", "检索")}
+        return
+
+    try:
+        async for piece in _tool_rounds_then_stream(session, question):
+            yield piece
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("流式回答失败：%s", exc)
+        text = "模型暂时不可用。可以问我：先改哪个、第几条为什么、给我补练题。"
+        yield {"delta": text}
+        yield {"done": True, "chips": ["先改哪个？"], "source": "兜底"}
+
+
+async def _tool_rounds_then_stream(session: dict, question: str):
+    """真正的流式：第一轮就开 stream，token 边到边吐。
+
+    难点是工具调用也在流里：需要按 index 累积 tool_calls，等这一轮结束
+    （finish_reason=tool_calls）才能执行工具，然后再发下一轮。
+    没有工具调用的轮次，文本已经边生成边吐出，不再"攒完整段再发"。
+    """
+    import httpx
+    from openai import AsyncOpenAI
+
+    from .assignment.llm import _override
+
+    override = _override()
+    if not override:
+        raise RuntimeError("未配置模型")
+
+    client = AsyncOpenAI(
+        api_key=override["api_key"],
+        base_url=override["base_url"],
+        timeout=60.0,
+        max_retries=1,
+        http_client=httpx.AsyncClient(trust_env=False, timeout=60.0),
+    )
+    model = override.get("model") or "deepseek-chat"
+
+    facts = (
+        f"本次检查：{session.get('summary', {}).get('total')} 条要求，"
+        f"达标率 {session.get('summary', {}).get('pass_rate')}，"
+        f"硬性缺失 {session.get('summary', {}).get('missing_mandatory')} 条；"
+        f"稿件文件名：{session.get('zip_name')}。"
+    )
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": SYSTEM_PROMPT + "\n\n【事实】" + facts},
+    ]
+    messages += _history_messages(session)
+    messages.append({"role": "user", "content": question})
+
+    for _round in range(3):
+        content, tool_calls = "", []
+        stream = await client.chat.completions.create(
+            model=model,
+            messages=messages,
+            tools=TOOLS,
+            tool_choice="auto",
+            temperature=0.3,
+            max_tokens=900,
+            stream=True,
+        )
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                content += delta.content
+                yield {"delta": delta.content}
+            for call in delta.tool_calls or []:
+                index = call.index if call.index is not None else 0
+                while len(tool_calls) <= index:
+                    tool_calls.append({"id": "", "name": "", "arguments": ""})
+                slot = tool_calls[index]
+                if call.id:
+                    slot["id"] = call.id
+                if call.function and call.function.name:
+                    slot["name"] = call.function.name
+                if call.function and call.function.arguments:
+                    slot["arguments"] += call.function.arguments
+
+        if not tool_calls:
+            yield {"done": True, "chips": None, "source": "模型"}
+            return
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": content,
+                "tool_calls": [
+                    {
+                        "id": slot["id"] or f"call_{i}",
+                        "type": "function",
+                        "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+                    }
+                    for i, slot in enumerate(tool_calls)
+                ],
+            }
+        )
+        for i, slot in enumerate(tool_calls):
+            try:
+                args = json.loads(slot["arguments"] or "{}")
+            except json.JSONDecodeError:
+                args = {}
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": slot["id"] or f"call_{i}",
+                    "content": _run_tool(session, slot["name"], args),
+                }
+            )
+
+    # 工具轮次用尽：最后再要一段纯文本，仍走流式
+    stream = await client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=0.3,
+        max_tokens=900,
+        stream=True,
+    )
+    async for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            yield {"delta": chunk.choices[0].delta.content}
+    yield {"done": True, "chips": None, "source": "模型"}
+
+
 def _reply(text: str, *, source: str = "检索") -> dict:
     return {
         "text": text,
