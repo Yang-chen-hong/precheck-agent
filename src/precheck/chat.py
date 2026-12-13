@@ -165,7 +165,7 @@ def _answer_core(session: dict, question: str, mode: str = "chat") -> dict:
     """回答一个追问。返回 {text, code, chips, source}。"""
     q = (question or "").strip()
     if not q:
-        return _reply("你想问什么？可以点下面的快捷问题。", chips=_CHIPS_DEFAULT)
+        return _reply("你想问什么？直接说就行。")
 
     low = q.lower()
 
@@ -186,11 +186,8 @@ def _answer_core(session: dict, question: str, mode: str = "chat") -> dict:
     if wa:
         text = _llm_answer(session, q, persona="writing")
         if text:
-            return _reply(text, chips=["再润色一版", "帮我列提纲"], source="模型")
-        return _reply(
-            "润色 / 翻译这类需要模型才能做，现在没配 key。你可以把文字发我，我帮你列结构和要点。",
-            chips=["帮我列提纲"],
-        )
+            return _reply(text, source="模型")
+        return _reply("润色 / 翻译这类需要模型才能做，现在没连上。你可以把文字发我，我帮你列结构和要点。")
 
     # 0) wrapper 已经把会话切到历史包：这里的上一份/刚才那份就是这一份
     if any(k in q for k in ("上一份", "上一个", "前一份", "前一个", "刚才那份", "刚才那个")):
@@ -240,12 +237,11 @@ def _answer_core(session: dict, question: str, mode: str = "chat") -> dict:
     # 7) 开放问题 → LLM，失败则兜底
     text = _llm_answer(session, q, persona="study")
     if text:
-        return _reply(text, chips=_CHIPS_DEFAULT, source="模型")
+        return _reply(text, source="模型")
     return _reply(
         "这条得连模型才能答，现在没连上（没网或没配 key）。\n"
         "离线我还能干这些：查时间日期、单位换算、简单计算，"
         "以及围绕本次提交包逐条讲解规则、排优先级。",
-        chips=_CHIPS_DEFAULT,
         source="兜底",
     )
 
@@ -626,6 +622,18 @@ def _use_facts(session: dict, question: str, persona: str) -> bool:
     return any(n and n.rsplit(".", 1)[0] in low for n in names)
 
 
+def _history_messages(session: dict, limit: int = 10) -> list[dict]:
+    """把前面几轮对话还原成模型能用的上下文，让追问能接着上文。"""
+    out: list[dict] = []
+    for m in (session.get("messages") or [])[-limit:]:
+        text = (m.get("text") or "").strip()
+        if not text:
+            continue
+        role = "user" if m.get("role") == "me" else "assistant"
+        out.append({"role": role, "content": text[:800]})
+    return out
+
+
 def _llm_answer(session: dict, question: str, persona: str = "default") -> str | None:
     try:
         from openai import OpenAI
@@ -638,19 +646,19 @@ def _llm_answer(session: dict, question: str, persona: str = "default") -> str |
         if s.backend != "ollama" and not s.api_key:
             return None
 
-        client = OpenAI(api_key=s.api_key or "local", base_url=s.base_url, timeout=20.0)
+        client = OpenAI(api_key=s.api_key or "local", base_url=s.base_url, timeout=30.0)
         if _use_facts(session, question, persona):
             user_msg = f"【本次检查的事实】\n{_facts(session)}\n\n【学生的问题】\n{question}"
         else:
             user_msg = question
+        messages = [{"role": "system", "content": _persona_system(persona)}]
+        messages += _history_messages(session)
+        messages.append({"role": "user", "content": user_msg})
         resp = client.chat.completions.create(
             model=s.model,
-            messages=[
-                {"role": "system", "content": _persona_system(persona)},
-                {"role": "user", "content": user_msg},
-            ],
-            temperature=0.5 if persona != "default" else 0.3,
-            max_tokens=600,
+            messages=messages,
+            temperature=0.7 if persona != "default" else 0.3,
+            max_tokens=900 if persona != "default" else 600,
         )
         return (resp.choices[0].message.content or "").strip() or None
     except Exception:  # noqa: BLE001 - 没网 / 没 key / 超时，一律降级

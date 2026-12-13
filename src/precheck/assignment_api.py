@@ -358,6 +358,8 @@ async def api_assignment_session(
             requirement_name,
             submission_name,
             f"/api/report/{sid}",
+            requirement_text=requirement_text,
+            submission_text=submission_text,
         )
         history = (previous or {}).get("messages", []) if previous else []
         history = history + [

@@ -490,6 +490,7 @@ INDEX_HTML = r"""<!doctype html>
   .cb{font-size:10.5px;padding:0 6px;border-radius:99px;line-height:1.6}
   .cb.crit{background:rgba(255,92,92,.16);color:var(--red)}
   .cb.ok{background:rgba(61,220,151,.14);color:var(--green)}
+  .cb.chat{background:rgba(76,201,240,.14);color:var(--blue)}
   .cb.warn{background:rgba(255,176,32,.15);color:var(--amber)}
   .cn{color:var(--dim2)}
   .side-foot{font-size:10.5px;color:var(--dim2);padding:10px 6px 0;line-height:1.5}
@@ -820,9 +821,8 @@ INDEX_HTML = r"""<!doctype html>
       <div class="inner">
         <div class="inputbar">
           <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
-    <button class="ibtn" id="attachAssignment" title="作业要求检查：先选要求，再选你的稿件">📄</button>
           <input type="file" id="file" accept=".zip" hidden>
-          <textarea id="msg" rows="1" placeholder="问我：先改哪个？R02 是什么意思？README 怎么写？"></textarea>
+          <textarea id="msg" rows="1" placeholder="问我任何问题，或拖个 .zip 让我检查提交包"></textarea>
           <button class="send" id="send">发送</button>
         </div>
         <div class="meta-row">
@@ -985,11 +985,6 @@ function newChat(){
   inner.innerHTML = '';
   renderSide();
   updateHead();
-  say(textBubble(
-    '直接问我什么都行：知识点、算题、改文字、时间日期都能答。\n' +
-    '也可以把提交包（.zip）拖进来，我会逐条检查并告诉你先改哪个。',
-    {chips:['现在几点','25*4+7 等于几','什么是快速排序','先改哪个？']}
-  ));
   addEmpty();
   $('msg').focus();
 }
@@ -1040,16 +1035,18 @@ function renderMsg(m){
 
 function renderSide(){
   if (!convs.length){
-    $('convs').innerHTML = '<div style="color:var(--dim2);font-size:12px;padding:8px 10px">还没有检查记录</div>';
+    $('convs').innerHTML = '<div style="color:var(--dim2);font-size:12px;padding:8px 10px">还没有对话</div>';
     return;
   }
   $('convs').innerHTML = convs.map(c => {
     const d = new Date(c.ts || Date.now());
     const t = (d.getMonth()+1) + '/' + d.getDate() + ' ' +
               String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
-    const badge = c.crit > 0 ? '<span class="cb crit">必须改 ' + c.crit + '</span>'
+    const isChat = !c.checks && (c.crit === undefined || c.crit === 0) && !/\.zip$/i.test(c.zip || '');
+    const badge = isChat ? '<span class="cb chat">对话</span>'
+      : (c.crit > 0 ? '<span class="cb crit">必须改 ' + c.crit + '</span>'
       : (c.warn > 0 ? '<span class="cb warn">需改 ' + c.warn + '</span>'
-                    : '<span class="cb ok">通过</span>');
+                    : '<span class="cb ok">通过</span>'));
     const n = c.checks || 1;
     return '<div class="conv' + (cur && c.sid === cur.sid ? ' on' : '') +
       '" data-id="' + c.sid + '" role="button" tabindex="0">' +
@@ -1078,9 +1075,9 @@ function addEmpty(){
   el.className = 'empty';
   el.id = 'empty';
   el.innerHTML =
-    '<div class="eico">↓</div>' +
-    '<div class="et">把 .zip 提交包拖进来</div>' +
-    '<div class="es">也可以点左下角 ＋ 选择文件</div>';
+    '<div class="eico">💬</div>' +
+    '<div class="et">随便问，什么都能聊</div>' +
+    '<div class="es">学习、写作、算题、生活都行；拖个 .zip 进来也能帮你检查提交包</div>';
   inner.appendChild(el);
 }
 
@@ -1353,64 +1350,6 @@ $('file').addEventListener('change', e => {
   if (f) doCheck(f);
   e.target.value = '';
 });
-
-/* ---------- 作业要求检查（对话内第二种输入）---------- */
-$('attachAssignment').addEventListener('click', () => pickAssignmentFiles());
-
-function pickAssignmentFiles(){
-  const reqInput = document.createElement('input');
-  reqInput.type = 'file';
-  reqInput.accept = '.docx,.pdf,.md,.txt';
-  reqInput.onchange = () => {
-    const reqFile = reqInput.files[0];
-    if (!reqFile) return;
-    const subInput = document.createElement('input');
-    subInput.type = 'file';
-    subInput.accept = '.docx,.pdf,.md,.txt';
-    subInput.onchange = () => {
-      const subFile = subInput.files[0];
-      if (subFile) doAssignmentCheck(reqFile, subFile);
-    };
-    subInput.click();
-  };
-  reqInput.click();
-}
-
-async function doAssignmentCheck(reqFile, subFile){
-  const e = $('empty');
-  if (e) e.remove();
-  me('<div class="bubble">📄 ' + esc(reqFile.name) + '　＋　' + esc(subFile.name) + '</div>');
-  const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在对照要求逐条检查…（约 30–60 秒）</div>');
-
-  const fd = new FormData();
-  fd.append('requirement', reqFile);
-  fd.append('submission', subFile);
-  if (cur && cur.sid) fd.append('thread_id', cur.sid);
-
-  try{
-    const r = await api('/api/assignment/session', { method:'POST', body: fd });
-    const j = await r.json();
-    if (!r.ok || j.ok === false) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
-    pending.remove();
-    j.zip = subFile.name;
-
-    const tid = j.thread_id || j.session_id;
-    let c = convs.find(x => x.sid === tid);
-    if (!c){
-      c = {sid: tid, zip: subFile.name, ts: Date.now(),
-           crit: j.stats.critical, warn: j.stats.warning,
-           report: j.report_url, checks: 1};
-      convs.unshift(c);
-    }
-    cur = c;
-    renderSide(); updateHead();
-    renderResult(j);
-    setTimeout(() => ask('先改哪个？', true), 350);
-  }catch(err){
-    pending.remove();
-    say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
-  }
-}
 
 $('send').addEventListener('click', () => {
   const v = $('msg').value.trim();
