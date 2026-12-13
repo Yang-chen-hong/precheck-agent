@@ -45,7 +45,7 @@ def test_healthz():
 def test_index_page():
     r = client.get("/")
     assert r.status_code == 200
-    assert "提交包预检" in r.text
+    assert "学生工作台" in r.text
 
 
 def test_healthy_has_no_violation():

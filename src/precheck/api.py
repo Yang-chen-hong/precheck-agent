@@ -516,6 +516,26 @@ def api_material_md(mid: str, user: str = Depends(current_user)) -> str:
     return note_to_md(json.loads(path.read_text(encoding="utf-8")))
 
 
+# ---------- 课表截图识别 ----------
+
+@app.post("/api/schedule/ocr")
+def api_schedule_ocr(
+    file: UploadFile = File(...),
+    user: str = Depends(current_user),
+) -> dict:
+    """识别课表截图，返回课程列表供前端确认后导入。"""
+    from .timetable import recognize
+
+    suffix = Path(file.filename or "tt.png").suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+        raise HTTPException(status_code=400, detail="请上传图片：png / jpg")
+
+    with tempfile.TemporaryDirectory(prefix="precheck-tt-") as tmp:
+        path = Path(tmp) / f"tt{suffix}"
+        path.write_bytes(file.file.read())
+        return recognize(path, file.filename or "课表")
+
+
 # ---------- 语义层（按需延迟导入，没装 key 也不影响规则层） ----------
 
 def _run_agent(zip_path: Path) -> list[dict]:
@@ -1060,6 +1080,14 @@ INDEX_HTML = r"""<!doctype html>
         <p>录入课程，自动算出空闲时段，安排作业时避开上课</p>
       </div>
       <div class="vbody">
+        <div class="mrow" style="margin-bottom:12px">
+          <button class="lb" id="scOcrBtn">📷 截图导入课表</button>
+          <span style="font-size:12px;color:var(--dim2);align-self:center">
+            传一张教务系统的课表截图，自动识别成课程，确认后导入
+          </span>
+          <input type="file" id="scOcrFile" hidden accept="image/png,image/jpeg,image/webp,image/bmp">
+        </div>
+        <div id="scPreview"></div>
         <div class="sc-form">
           <input id="scName" placeholder="课程名，如 数据结构">
           <select id="scDay">
@@ -1381,7 +1409,6 @@ async function doCheck(file){
            report: j.report_url, checks: 1};
       convs.unshift(c);
     } else {
-      c.assignment = true;
       c.crit = j.stats.critical;
       c.warn = j.stats.warning;
       c.ts = Date.now();
@@ -1563,53 +1590,6 @@ async function ask(q, silent){
   }
 }
 
-/* 流式追问：逐字渲染，避免 3–5 秒白等 */
-async function askStream(q, sid, silent){
-  if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
-  const liveId = 'live' + Date.now();
-  say('<div class="bubble"><span id="' + liveId + '">▍</span></div>');
-  let acc = '', chips = null;
-  try{
-    const r = await api('/api/chat/stream', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({session_id: sid, question: q})
-    });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true){
-      const {done, value} = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, {stream:true});
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0){
-        const raw = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        const line = raw.split('\n').find(x => x.startsWith('data: '));
-        if (!line) continue;
-        let obj;
-        try { obj = JSON.parse(line.slice(6)); } catch(e){ continue; }
-        if (obj.delta){
-          acc += obj.delta;
-          const el = $(liveId);
-          if (el) el.innerHTML = fmt(acc) + '▍';
-          scrollBottom();
-        }
-        if (obj.done){ chips = obj.chips; }
-      }
-    }
-    const el = $(liveId);
-    if (el) el.innerHTML = fmt(acc || '（没有内容）');
-    if (chips && chips.length) say(chipRow(chips));
-    scrollBottom();
-  }catch(err){
-    const el = $(liveId);
-    if (el) el.innerHTML = '没回答上来：' + esc(err.message);
-  }
-}
-
 /* ---------- 事件（委托，历史消息里的按钮也能用） ---------- */
 inner.addEventListener('click', e => {
   const rem = e.target.closest('[data-rem]');
@@ -1699,18 +1679,16 @@ async function doAssignmentCheck(reqFile, subFile){
   if (e) e.remove();
   me('<div class="bubble">📄 ' + esc(reqFile.name) + '　＋　' + esc(subFile.name) + '</div>');
   const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在对照要求逐条检查…（约 30–60 秒）</div>');
-
   const fd = new FormData();
   fd.append('requirement', reqFile);
   fd.append('submission', subFile);
-
+  if (cur && cur.sid) fd.append('thread_id', cur.sid);
   try{
     const r = await api('/api/assignment/session', { method:'POST', body: fd });
     const j = await r.json();
     if (!r.ok || j.ok === false) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
     pending.remove();
     j.zip = subFile.name;
-
     const tid = j.thread_id || j.session_id;
     let c = convs.find(x => x.sid === tid);
     if (!c){
@@ -1718,7 +1696,7 @@ async function doAssignmentCheck(reqFile, subFile){
            crit: j.stats.critical, warn: j.stats.warning,
            report: j.report_url, checks: 1, assignment: true};
       convs.unshift(c);
-    }
+    } else { c.assignment = true; }
     cur = c;
     renderSide(); updateHead();
     renderResult(j);
@@ -1726,6 +1704,53 @@ async function doAssignmentCheck(reqFile, subFile){
   }catch(err){
     pending.remove();
     say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
+  }
+}
+
+/* 流式追问：逐字渲染 */
+async function askStream(q, sid, silent){
+  if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
+  const liveId = 'live' + Date.now();
+  say('<div class="bubble"><span id="' + liveId + '">▍</span></div>');
+  let acc = '', chips = null;
+  try{
+    const r = await api('/api/chat/stream', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({session_id: sid, question: q})
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true){
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0){
+        const raw = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = raw.split('\n').find(x => x.startsWith('data: '));
+        if (!line) continue;
+        let obj;
+        try { obj = JSON.parse(line.slice(6)); } catch(e){ continue; }
+        if (obj.delta){
+          acc += obj.delta;
+          const el = $(liveId);
+          if (el) el.innerHTML = fmt(acc) + '▍';
+          scrollBottom();
+        }
+        if (obj.done){ chips = obj.chips; }
+      }
+    }
+    const el = $(liveId);
+    if (el) el.innerHTML = fmt(acc || '（没有内容）');
+    if (chips && chips.length) say(chipRow(chips));
+    scrollBottom();
+  }catch(err){
+    const el = $(liveId);
+    if (el) el.innerHTML = '没回答上来：' + esc(err.message);
   }
 }
 
@@ -2444,6 +2469,69 @@ $('scList').addEventListener('click', e => {
   SC = SC.filter(c => c.id !== b.dataset.scdel);
   saveSchedule();
   renderSchedule();
+});
+
+/* 课表截图识别 */
+let OCR_ITEMS = [];
+
+$('scOcrBtn').addEventListener('click', () => $('scOcrFile').click());
+$('scOcrFile').addEventListener('change', e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) ocrSchedule(f);
+});
+
+async function ocrSchedule(file){
+  const box = $('scPreview');
+  box.innerHTML = '<div style="color:var(--dim);font-size:12.5px;margin-bottom:10px">正在识别图片…（首次加载 OCR 模型会慢一点）</div>';
+  const fd = new FormData();
+  fd.append('file', file);
+  try{
+    const r = await api('/api/schedule/ocr', {method:'POST', body: fd});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || '识别失败');
+    if (!j.ok){
+      box.innerHTML = '<div style="color:var(--amber);font-size:12.5px;margin-bottom:10px">' + esc(j.error || '没识别出课程') + '</div>';
+      return;
+    }
+    OCR_ITEMS = j.items || [];
+    box.innerHTML =
+      '<div class="card" style="margin-bottom:12px">' +
+        '<h3><span>识别到 ' + OCR_ITEMS.length + ' 门课</span>' +
+          '<span class="tag">' + esc(j.engine) + '</span></h3>' +
+        '<ul>' + OCR_ITEMS.map((c, i) =>
+          '<li><label style="cursor:pointer">' +
+            '<input type="checkbox" class="ocrCk" data-i="' + i + '" checked> ' +
+            DAY_NAME[c.day] + ' ' + c.start + '–' + c.end + ' · ' + esc(c.name) +
+            (c.place ? ' · ' + esc(c.place) : '') +
+          '</label></li>').join('') +
+        '</ul>' +
+        '<div class="acts">' +
+          '<button class="lb" id="ocrImport">导入勾选的课程</button>' +
+          '<button class="lb" id="ocrCancel">取消</button>' +
+        '</div>' +
+        '<div style="font-size:11.5px;color:var(--dim2);margin-top:8px">识别可能有误，导入后可在下面列表里删掉不对的。</div>' +
+      '</div>';
+  }catch(err){
+    box.innerHTML = '<div style="color:var(--red);font-size:12.5px">识别失败：' + esc(err.message) + '</div>';
+  }
+}
+
+$('scPreview').addEventListener('click', e => {
+  if (e.target.id === 'ocrCancel'){ $('scPreview').innerHTML = ''; return; }
+  if (e.target.id !== 'ocrImport') return;
+  const picked = [...document.querySelectorAll('.ocrCk')]
+    .filter(c => c.checked)
+    .map(c => OCR_ITEMS[+c.dataset.i])
+    .filter(Boolean);
+  picked.forEach(c => SC.push({
+    id: Math.random().toString(36).slice(2, 8),
+    name: c.name, day: +c.day, start: c.start, end: c.end, place: c.place || ''
+  }));
+  saveSchedule();
+  $('scPreview').innerHTML = '';
+  renderSchedule();
+  toast('已导入 ' + picked.length + ' 门课');
 });
 
 /* ---------- 错题本（复盘） ---------- */
