@@ -1179,7 +1179,15 @@ function esc(s){
   return String(s == null ? '' : s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
-function fmt(t){ return esc(t).replace(/\n/g,'<br>'); }
+function fmt(t){
+  let s = esc(t);
+  s = s.replace(/^###?\s+(.+)$/gm, '<b>$1</b>');
+  s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  s = s.replace(/`(.+?)`/g, '<code>$1</code>');
+  s = s.replace(/^\s*[-*]\s+(.+)$/gm, '· $1');
+  s = s.replace(/^---$/gm, '<hr>');
+  return s.replace(/\n/g,'<br>');
+}
 
 /* ---------- 网络（带登录） ---------- */
 function authH(extra){
@@ -1532,6 +1540,7 @@ function generalSid(){
 
 async function ask(q, silent){
   const sid = (cur && cur.sid) ? cur.sid : generalSid();
+  if (cur && cur.assignment){ return askStream(q, sid, silent); }
   if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
   const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span></div>');
 
@@ -1551,6 +1560,53 @@ async function ask(q, silent){
   }catch(err){
     pending.remove();
     say('<div class="bubble">没回答上来：' + esc(err.message) + '</div>');
+  }
+}
+
+/* 流式追问：逐字渲染，避免 3–5 秒白等 */
+async function askStream(q, sid, silent){
+  if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
+  const liveId = 'live' + Date.now();
+  say('<div class="bubble"><span id="' + liveId + '">▍</span></div>');
+  let acc = '', chips = null;
+  try{
+    const r = await api('/api/chat/stream', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({session_id: sid, question: q})
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true){
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0){
+        const raw = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = raw.split('\n').find(x => x.startsWith('data: '));
+        if (!line) continue;
+        let obj;
+        try { obj = JSON.parse(line.slice(6)); } catch(e){ continue; }
+        if (obj.delta){
+          acc += obj.delta;
+          const el = $(liveId);
+          if (el) el.innerHTML = fmt(acc) + '▍';
+          scrollBottom();
+        }
+        if (obj.done){ chips = obj.chips; }
+      }
+    }
+    const el = $(liveId);
+    if (el) el.innerHTML = fmt(acc || '（没有内容）');
+    if (chips && chips.length) say(chipRow(chips));
+    scrollBottom();
+  }catch(err){
+    const el = $(liveId);
+    if (el) el.innerHTML = '没回答上来：' + esc(err.message);
   }
 }
 
