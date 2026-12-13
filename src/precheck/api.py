@@ -435,12 +435,18 @@ def _user_material_dir(user: str) -> Path:
     return d
 
 
+def _clean_course(name: str) -> str:
+    """课程名去掉尖括号引号等会破坏前端属性的字符，并限长。"""
+    return re.sub(r"[\"'<>&\\]", "", str(name or "")).strip()[:40]
+
+
 @app.post("/api/material")
 def api_material_upload(
     file: UploadFile = File(...),
+    course: str = Form(""),
     user: str = Depends(current_user),
 ) -> dict:
-    """上传课件或通知，抽出文字并生成重点笔记。"""
+    """上传课件或通知，抽出文字并生成重点笔记。course 是所属课程，可留空。"""
     from .materials import make_note
 
     name = file.filename or "资料"
@@ -462,6 +468,7 @@ def api_material_upload(
             raise HTTPException(status_code=400, detail=f"解析失败：{type(exc).__name__}: {exc}") from exc
 
     note["id"] = mid
+    note["course"] = _clean_course(course)
     note["ts"] = int(time.time() * 1000)
     (_user_material_dir(user) / f"{mid}.json").write_text(
         json.dumps(note, ensure_ascii=False), encoding="utf-8"
@@ -484,10 +491,33 @@ def api_materials(user: str = Depends(current_user)) -> dict:
             "points": len(d.get("points") or []),
             "chars": d.get("chars", 0),
             "engine": d.get("engine", ""),
+            "course": d.get("course", ""),
             "ts": d.get("ts", 0),
         })
     out.sort(key=lambda x: -x.get("ts", 0))
     return {"items": out}
+
+
+@app.post("/api/course/rename")
+def api_course_rename(payload: dict, user: str = Depends(current_user)) -> dict:
+    """课程改名 / 删除：把该用户下所有属于旧课程名的资料改成新名字，新名字为空即取消归类。"""
+    old = _clean_course(payload.get("old")) if isinstance(payload, dict) else ""
+    new = _clean_course(payload.get("new")) if isinstance(payload, dict) else ""
+    if not old:
+        raise HTTPException(status_code=400, detail="缺少原课程名")
+
+    updated = 0
+    for p in _user_material_dir(user).glob("*.json"):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if _clean_course(d.get("course", "")) != old:
+            continue
+        d["course"] = new
+        p.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        updated += 1
+    return {"ok": True, "updated": updated}
 
 
 @app.get("/api/material/{mid}")
@@ -773,6 +803,9 @@ INDEX_HTML = r"""<!doctype html>
     padding:6px 13px;border-radius:99px;font-size:12.5px;cursor:pointer;
     font-family:inherit;transition:.15s}
   .chip:hover{border-color:var(--amber);color:var(--amber);background:rgba(255,176,32,.06)}
+  .chip.on{border-color:var(--amber);color:var(--amber);background:rgba(255,176,32,.12)}
+  .chip .cx{font-style:normal;margin-left:5px;color:var(--dim2);font-size:12px}
+  .chip .cx:hover{color:var(--red)}
 
   /* ---------- 输入区 ---------- */
   .composer{flex:none;border-top:1px solid var(--line);background:var(--top-bg);padding:12px 24px 16px}
@@ -974,6 +1007,14 @@ INDEX_HTML = r"""<!doctype html>
   .sc-course{display:flex;justify-content:space-between;gap:10px;font-size:13px;align-items:center;
       padding:7px 12px;border-radius:10px;background:var(--panel);border:1px solid var(--line);margin-bottom:6px}
   .sc-course span{color:var(--dim);font-size:12px}
+  .sc-course .sc-ops{display:flex;gap:6px;flex:none}
+  .sc-course.editing{display:block;background:var(--panel2)}
+  .sc-edit{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+  .sc-edit input,.sc-edit select{background:var(--panel);border:1px solid var(--line);color:var(--fg);
+      border-radius:9px;padding:5px 9px;font:inherit;font-size:12.5px;outline:none}
+  .sc-edit input:focus,.sc-edit select:focus{border-color:var(--amber)}
+  .sc-edit input[type=time]{width:106px}
+  .sc-edit .ed-name{min-width:150px;flex:1}
   .mrow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:4px}
 
   @media(max-width:820px){
@@ -1043,7 +1084,6 @@ INDEX_HTML = r"""<!doctype html>
         <div class="inner">
           <div class="inputbar">
             <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
-    <button class="ibtn" id="attachAssignment" title="作业要求检查：先选要求，再选你的稿件">📄</button>
             <input type="file" id="file" accept=".zip" hidden>
             <textarea id="msg" rows="1" placeholder="问我任何问题，或拖个 .zip 让我检查提交包"></textarea>
             <button class="send" id="send">发送</button>
@@ -1063,10 +1103,15 @@ INDEX_HTML = r"""<!doctype html>
         <p>传课件、通知、讲义，自动提炼重点和待办，可导出 Markdown</p>
       </div>
       <div class="vbody">
-        <div class="drop" id="matDrop">
+        <div class="mrow" style="align-items:center">
+          <span style="font-size:12.5px;color:var(--dim2)">课程</span>
+          <div class="chips" id="matChips" style="margin-top:0"></div>
+          <button class="lb" id="matCourseAdd">＋ 新增课程</button>
+        </div>
+        <div class="drop" id="matDrop" style="margin-top:12px">
           <div class="dico">📄</div>
           <div class="dt">拖文件到这里，或点击选择</div>
-          <div class="ds">支持 PDF / Word / PPT / txt / md</div>
+          <div class="ds" id="matDropTip">支持 PDF / Word / PPT / txt / md</div>
         </div>
         <input type="file" id="matFile" hidden accept=".pdf,.docx,.pptx,.txt,.md,.csv">
         <div class="cards" id="matCards"></div>
@@ -1077,7 +1122,7 @@ INDEX_HTML = r"""<!doctype html>
     <section class="view" id="view-schedule">
       <div class="vhead">
         <h2>课表</h2>
-        <p>录入课程，自动算出空闲时段，安排作业时避开上课</p>
+        <p>录入或截图导入课程，点「改」可以修正识别不准的名称 / 星期 / 时间 / 地点</p>
       </div>
       <div class="vbody">
         <div class="mrow" style="margin-bottom:12px">
@@ -1207,15 +1252,7 @@ function esc(s){
   return String(s == null ? '' : s)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
-function fmt(t){
-  let s = esc(t);
-  s = s.replace(/^###?\s+(.+)$/gm, '<b>$1</b>');
-  s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-  s = s.replace(/`(.+?)`/g, '<code>$1</code>');
-  s = s.replace(/^\s*[-*]\s+(.+)$/gm, '· $1');
-  s = s.replace(/^---$/gm, '<hr>');
-  return s.replace(/\n/g,'<br>');
-}
+function fmt(t){ return esc(t).replace(/\n/g,'<br>'); }
 
 /* ---------- 网络（带登录） ---------- */
 function authH(extra){
@@ -1567,7 +1604,6 @@ function generalSid(){
 
 async function ask(q, silent){
   const sid = (cur && cur.sid) ? cur.sid : generalSid();
-  if (cur && cur.assignment){ return askStream(q, sid, silent); }
   if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
   const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span></div>');
 
@@ -1651,108 +1687,6 @@ $('file').addEventListener('change', e => {
   if (f) doCheck(f);
   e.target.value = '';
 });
-
-/* ---------- 作业要求检查（对话内第二种输入）---------- */
-$('attachAssignment').addEventListener('click', () => pickAssignmentFiles());
-
-function pickAssignmentFiles(){
-  const reqInput = document.createElement('input');
-  reqInput.type = 'file';
-  reqInput.accept = '.docx,.pdf,.md,.txt';
-  reqInput.onchange = () => {
-    const reqFile = reqInput.files[0];
-    if (!reqFile) return;
-    const subInput = document.createElement('input');
-    subInput.type = 'file';
-    subInput.accept = '.docx,.pdf,.md,.txt';
-    subInput.onchange = () => {
-      const subFile = subInput.files[0];
-      if (subFile) doAssignmentCheck(reqFile, subFile);
-    };
-    subInput.click();
-  };
-  reqInput.click();
-}
-
-async function doAssignmentCheck(reqFile, subFile){
-  const e = $('empty');
-  if (e) e.remove();
-  me('<div class="bubble">📄 ' + esc(reqFile.name) + '　＋　' + esc(subFile.name) + '</div>');
-  const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在对照要求逐条检查…（约 30–60 秒）</div>');
-  const fd = new FormData();
-  fd.append('requirement', reqFile);
-  fd.append('submission', subFile);
-  if (cur && cur.sid) fd.append('thread_id', cur.sid);
-  try{
-    const r = await api('/api/assignment/session', { method:'POST', body: fd });
-    const j = await r.json();
-    if (!r.ok || j.ok === false) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
-    pending.remove();
-    j.zip = subFile.name;
-    const tid = j.thread_id || j.session_id;
-    let c = convs.find(x => x.sid === tid);
-    if (!c){
-      c = {sid: tid, zip: subFile.name, ts: Date.now(),
-           crit: j.stats.critical, warn: j.stats.warning,
-           report: j.report_url, checks: 1, assignment: true};
-      convs.unshift(c);
-    } else { c.assignment = true; }
-    cur = c;
-    renderSide(); updateHead();
-    renderResult(j);
-    setTimeout(() => ask('先改哪个？', true), 350);
-  }catch(err){
-    pending.remove();
-    say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
-  }
-}
-
-/* 流式追问：逐字渲染 */
-async function askStream(q, sid, silent){
-  if (!silent) me('<div class="bubble">' + esc(q) + '</div>');
-  const liveId = 'live' + Date.now();
-  say('<div class="bubble"><span id="' + liveId + '">▍</span></div>');
-  let acc = '', chips = null;
-  try{
-    const r = await api('/api/chat/stream', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({session_id: sid, question: q})
-    });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const reader = r.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true){
-      const {done, value} = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, {stream:true});
-      let idx;
-      while ((idx = buf.indexOf('\n\n')) >= 0){
-        const raw = buf.slice(0, idx);
-        buf = buf.slice(idx + 2);
-        const line = raw.split('\n').find(x => x.startsWith('data: '));
-        if (!line) continue;
-        let obj;
-        try { obj = JSON.parse(line.slice(6)); } catch(e){ continue; }
-        if (obj.delta){
-          acc += obj.delta;
-          const el = $(liveId);
-          if (el) el.innerHTML = fmt(acc) + '▍';
-          scrollBottom();
-        }
-        if (obj.done){ chips = obj.chips; }
-      }
-    }
-    const el = $(liveId);
-    if (el) el.innerHTML = fmt(acc || '（没有内容）');
-    if (chips && chips.length) say(chipRow(chips));
-    scrollBottom();
-  }catch(err){
-    const el = $(liveId);
-    if (el) el.innerHTML = '没回答上来：' + esc(err.message);
-  }
-}
 
 $('send').addEventListener('click', () => {
   const v = $('msg').value.trim();
@@ -2281,8 +2215,34 @@ function fmtDT(ts){
 
 /* ---------- 资料总结 ---------- */
 let MATS = [];
+let COURSES = [];
+let MAT_FILTER = '*';
+
+const courseKey = () => 'pk_courses_' + (ME || 'guest');
+const matCourse = m => String(m.course || '').trim();
+
+function cleanCourse(v){
+  return String(v || '').replace(/["'<>&\\]/g, '').trim().slice(0, 40);
+}
+function loadCourses(){
+  let arr = [];
+  try{ arr = JSON.parse(localStorage.getItem(courseKey()) || '[]'); }catch(e){ arr = []; }
+  COURSES = (Array.isArray(arr) ? arr : []).map(cleanCourse).filter(Boolean);
+}
+function saveCourses(){
+  localStorage.setItem(courseKey(), JSON.stringify(COURSES));
+}
+function allCourses(){
+  const out = COURSES.slice();
+  MATS.forEach(m => { const c = matCourse(m); if (c && !out.includes(c)) out.push(c); });
+  return out;
+}
+function courseCount(name){
+  return MATS.filter(m => matCourse(m) === name).length;
+}
 
 async function loadMaterials(){
+  loadCourses();
   try{
     const r = await api('/api/materials');
     const j = await r.json();
@@ -2291,16 +2251,33 @@ async function loadMaterials(){
   renderMaterials();
 }
 
+function renderMatChips(){
+  let h = '<button class="chip' + (MAT_FILTER === '*' ? ' on' : '') + '" data-course="*">全部 ' + MATS.length + '</button>';
+  h += '<button class="chip' + (MAT_FILTER === '' ? ' on' : '') + '" data-course="">未分类 ' + courseCount('') + '</button>';
+  allCourses().forEach(c => {
+    h += '<button class="chip' + (MAT_FILTER === c ? ' on' : '') + '" data-course="' + esc(c) + '" title="双击可改名">' +
+         esc(c) + ' ' + courseCount(c) +
+         '<i class="cx" data-cdel="' + esc(c) + '" title="删除课程">×</i></button>';
+  });
+  $('matChips').innerHTML = h;
+  $('matDropTip').textContent = (MAT_FILTER && MAT_FILTER !== '*' ? '上传后归入《' + MAT_FILTER + '》' : '未指定课程的资料会放进「未分类」') +
+    ' · 支持 PDF / Word / PPT / txt / md，长文档自动分块提炼';
+}
+
 function renderMaterials(){
+  renderMatChips();
   const box = $('matCards');
-  if (!MATS.length){
-    box.innerHTML = '<div style="color:var(--dim2);font-size:12.5px;padding:8px 2px">还没有资料，传一份课件试试。</div>';
+  const list = MAT_FILTER === '*' ? MATS : MATS.filter(m => matCourse(m) === MAT_FILTER);
+  if (!list.length){
+    box.innerHTML = '<div style="color:var(--dim2);font-size:12.5px;padding:8px 2px">' +
+      (MAT_FILTER === '*' ? '还没有资料，传一份课件试试。' : '这个课程下还没有资料，传一份试试。') + '</div>';
     return;
   }
-  box.innerHTML = MATS.map(m =>
+  box.innerHTML = list.map(m =>
     '<div class="card">' +
       '<h3><span>' + esc(m.title || '未命名') + '</span>' +
-        '<span class="tag">' + (m.points || 0) + ' 条重点</span></h3>' +
+        '<span class="tag">' + (matCourse(m) ? esc(matCourse(m)) + ' · ' : '') +
+          (m.points || 0) + ' 条重点</span></h3>' +
       '<div class="sub">' + esc(m.summary || '') + '</div>' +
       '<div class="acts">' +
         '<button class="lb" data-mview="' + m.id + '">查看重点</button>' +
@@ -2313,10 +2290,26 @@ function renderMaterials(){
   ).join('');
 }
 
+function guessCourse(fileName){
+  const n = String(fileName || '').toLowerCase();
+  const hit = allCourses().find(c => n.includes(c.toLowerCase()));
+  return hit || '';
+}
+
 async function uploadMaterial(file){
+  let course = MAT_FILTER === '*' ? '' : MAT_FILTER;
+  if (MAT_FILTER === '*'){
+    const g = guessCourse(file.name);
+    if (g){
+      course = g;
+      MAT_FILTER = g;
+      toast('识别到课程《' + g + '》');
+    }
+  }
   const fd = new FormData();
   fd.append('file', file);
-  $('matCards').innerHTML = '<div style="color:var(--dim);font-size:13px;padding:10px 2px">正在解析并提炼重点…</div>';
+  if (course) fd.append('course', course);
+  $('matCards').innerHTML = '<div style="color:var(--dim);font-size:13px;padding:10px 2px">正在解析并提炼重点，长文档和扫描版会慢一些…</div>';
   try{
     const r = await api('/api/material', {method:'POST', body: fd});
     const j = await r.json();
@@ -2353,6 +2346,59 @@ async function toggleMatDetail(id){
   }
 }
 
+async function renameCourse(oldName){
+  const v = prompt('课程改名（留空则取消）', oldName);
+  if (v === null) return;
+  const name = cleanCourse(v);
+  if (name === oldName) return;
+  if (name && allCourses().includes(name)){ toast('已经有同名课程'); return; }
+  try{
+    const r = await api('/api/course/rename', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({old: oldName, new: name})
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || '改名失败');
+    COURSES = COURSES.map(c => c === oldName ? name : c).filter(Boolean);
+    saveCourses();
+    if (MAT_FILTER === oldName) MAT_FILTER = name || '*';
+    toast(name ? '已改名为《' + name + '》' : '已取消归类，资料移到未分类');
+  }catch(e){
+    toast('改名失败：' + e.message);
+  }
+  loadMaterials();
+}
+
+function addCourse(){
+  const v = prompt('新课程名字，例如：高等数学');
+  if (v === null) return;
+  const name = cleanCourse(v);
+  if (!name){ toast('课程名不能为空'); return; }
+  if (!COURSES.includes(name)){ COURSES.push(name); saveCourses(); }
+  MAT_FILTER = name;
+  renderMaterials();
+  toast('已添加课程《' + name + '》，接下来上传的资料会归到这里');
+}
+
+$('matCourseAdd').addEventListener('click', addCourse);
+$('matChips').addEventListener('click', e => {
+  const x = e.target.closest('[data-cdel]');
+  if (x){
+    e.stopPropagation();
+    renameCourse(x.dataset.cdel);
+    return;
+  }
+  const c = e.target.closest('[data-course]');
+  if (c){
+    MAT_FILTER = c.dataset.course;
+    renderMaterials();
+  }
+});
+$('matChips').addEventListener('dblclick', e => {
+  const c = e.target.closest('[data-course]');
+  if (c && c.dataset.course && c.dataset.course !== '*') renameCourse(c.dataset.course);
+});
 $('matDrop').addEventListener('click', () => $('matFile').click());
 $('matFile').addEventListener('change', e => {
   if (e.target.files[0]) uploadMaterial(e.target.files[0]);
@@ -2388,6 +2434,7 @@ $('matCards').addEventListener('click', async e => {
 /* ---------- 课表 ---------- */
 const DAY_NAME = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 let SC = [];
+let SC_EDIT = '';   // 正在编辑的课程 id，空串表示没有在编辑
 const scKey = () => 'pk_schedule_' + (ME || 'guest');
 
 function loadSchedule(){
@@ -2417,6 +2464,27 @@ function freeSlots(day){
   return gaps;
 }
 
+const escA = v => esc(v).replace(/"/g, '&quot;');
+
+function scDayOptions(cur){
+  return DAY_NAME.slice(1).map((n, i) =>
+    '<option value="' + (i + 1) + '"' + (+cur === i + 1 ? ' selected' : '') + '>' + n + '</option>').join('');
+}
+
+function scEditRow(c){
+  return '<div class="sc-course editing" data-row="' + c.id + '">' +
+    '<div class="sc-edit">' +
+      '<input class="ed-name" value="' + escA(c.name) + '" placeholder="课程名">' +
+      '<select class="ed-day">' + scDayOptions(c.day) + '</select>' +
+      '<input class="ed-start" type="time" value="' + escA(c.start) + '">' +
+      '<input class="ed-end" type="time" value="' + escA(c.end) + '">' +
+      '<input class="ed-place" value="' + escA(c.place || '') + '" placeholder="地点">' +
+      '<button class="lb" data-scsave="' + c.id + '">保存</button>' +
+      '<button class="lb" data-sccancel="1">取消</button>' +
+    '</div>' +
+  '</div>';
+}
+
 function renderSchedule(){
   const today = new Date().getDay() || 7;   // 1=周一 … 7=周日
   const slots = freeSlots(today);
@@ -2437,11 +2505,14 @@ function renderSchedule(){
     const items = SC.filter(c => +c.day === d).sort((a, b) => toMin(a.start) - toMin(b.start));
     if (!items.length) continue;
     html += '<div class="sc-day"><h4>' + DAY_NAME[d] + '</h4>' +
-      items.map(c =>
+      items.map(c => SC_EDIT === c.id ? scEditRow(c) :
         '<div class="sc-course"><b>' + esc(c.name) + '</b>' +
           '<span>' + esc(c.start) + '–' + esc(c.end) +
             (c.place ? ' · ' + esc(c.place) : '') + '　' +
-            '<button class="lb" data-scdel="' + c.id + '" style="padding:1px 8px">删</button>' +
+            '<span class="sc-ops">' +
+              '<button class="lb" data-scedit="' + c.id + '" style="padding:1px 8px">改</button>' +
+              '<button class="lb danger" data-scdel="' + c.id + '" style="padding:1px 8px">删</button>' +
+            '</span>' +
           '</span></div>'
       ).join('') + '</div>';
   }
@@ -2464,11 +2535,44 @@ $('scAdd').addEventListener('click', () => {
   toast('已添加');
 });
 $('scList').addEventListener('click', e => {
-  const b = e.target.closest('[data-scdel]');
-  if (!b) return;
-  SC = SC.filter(c => c.id !== b.dataset.scdel);
+  const del = e.target.closest('[data-scdel]');
+  if (del){
+    SC = SC.filter(c => c.id !== del.dataset.scdel);
+    if (SC_EDIT === del.dataset.scdel) SC_EDIT = '';
+    saveSchedule();
+    renderSchedule();
+    return;
+  }
+  const ed = e.target.closest('[data-scedit]');
+  if (ed){ SC_EDIT = ed.dataset.scedit; renderSchedule(); return; }
+  if (e.target.closest('[data-sccancel]')){ SC_EDIT = ''; renderSchedule(); return; }
+  const sv = e.target.closest('[data-scsave]');
+  if (sv) saveScEdit(sv.dataset.scsave);
+});
+
+function saveScEdit(id){
+  const c = SC.find(x => x.id === id);
+  const row = document.querySelector('.sc-course.editing');
+  if (!c || !row) return;
+  const name = row.querySelector('.ed-name').value.trim();
+  const start = row.querySelector('.ed-start').value || c.start;
+  const end = row.querySelector('.ed-end').value || c.end;
+  if (!name) return toast('课程名不能为空');
+  if (toMin(end) <= toMin(start)) return toast('下课时间要晚于上课时间');
+  c.name = name;
+  c.day = +row.querySelector('.ed-day').value;
+  c.start = start;
+  c.end = end;
+  c.place = row.querySelector('.ed-place').value.trim();
+  SC_EDIT = '';
   saveSchedule();
   renderSchedule();
+  toast('已保存修改');
+}
+$('scList').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target.closest('.sc-edit')) return;
+  const row = e.target.closest('.sc-course');
+  if (row) saveScEdit(row.dataset.row);
 });
 
 /* 课表截图识别 */
@@ -2510,7 +2614,7 @@ async function ocrSchedule(file){
           '<button class="lb" id="ocrImport">导入勾选的课程</button>' +
           '<button class="lb" id="ocrCancel">取消</button>' +
         '</div>' +
-        '<div style="font-size:11.5px;color:var(--dim2);margin-top:8px">识别可能有误，导入后可在下面列表里删掉不对的。</div>' +
+        '<div style="font-size:11.5px;color:var(--dim2);margin-top:8px">识别可能有误，导入后可以在下面的课程列表里点「改」修正名称、星期、时间和地点。</div>' +
       '</div>';
   }catch(err){
     box.innerHTML = '<div style="color:var(--red);font-size:12.5px">识别失败：' + esc(err.message) + '</div>';

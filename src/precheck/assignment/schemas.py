@@ -109,8 +109,19 @@ class Evidence(BaseModel):
             return self
         if not self.evidence_quote:
             return Evidence(item_id=self.item_id, coverage=Coverage.none)
-        if _normalize(self.evidence_quote) in _normalize(submission_text):
+        quote = _normalize(self.evidence_quote)
+        text = _normalize(submission_text)
+        if quote in text:
             return self
+        # 引文可能只差标点/换行/个别字，用 RapidFuzz 做一次模糊校验
+        # （rapidfuzz/RapidFuzz, MIT, 4246★）：相似度 ≥95 视为可定位。
+        try:
+            from rapidfuzz import fuzz
+
+            if len(quote) >= 8 and fuzz.partial_ratio(quote, text) >= 95:
+                return self
+        except ImportError:
+            pass
         return Evidence(
             item_id=self.item_id,
             evidence_quote="",

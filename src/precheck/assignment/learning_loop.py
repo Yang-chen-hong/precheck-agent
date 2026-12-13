@@ -303,6 +303,31 @@ async def _call_base_quiz(
     return []
 
 
+def _fsrs_next_days(known_days: list[int]) -> int | None:
+    """用 FSRS 计算下一次复习间隔（第 4 次及以后）。
+
+    为什么只用在第 4 次：前三次 1/3/7 天是课程节奏（老师按周布置），
+    固定值更符合实际；之后的长期记忆曲线交给 FSRS 的自适应模型，
+    比我们手写一个常数更合理。
+
+    FSRS: https://github.com/open-spaced-repetition/py-fsrs （MIT, 547★）
+    """
+    try:
+        from fsrs import Card, Rating, Scheduler
+    except ImportError:  # 没装就退回固定 1/3/7，不影响主流程
+        return None
+
+    scheduler = Scheduler()
+    card = Card()
+    baseline = max(known_days) if known_days else 7
+    for _ in range(6):
+        card, _ = scheduler.review_card(card, Rating.Easy)
+        days = round((card.due - card.last_review).total_seconds() / 86400)
+        if days > baseline:
+            return days
+    return None
+
+
 def build_review_queue(
     weak_points: Sequence[WeakPoint],
     *,
@@ -321,6 +346,7 @@ def build_review_queue(
 
     now = time.time()
     queue: list[dict[str, Any]] = []
+    fsrs_days = _fsrs_next_days(list(REVIEW_INTERVALS_DAYS))
     for index, weak in enumerate(weak_points):
         question = questions[index].question if index < len(questions) else ""
         for offset in REVIEW_INTERVALS_DAYS:
@@ -332,9 +358,22 @@ def build_review_queue(
                     "due_date": time.strftime("%Y-%m-%d", time.localtime(due)),
                     "question": question,
                     "item_id": weak.item_id,
+                    "scheduler": "course",
                 }
             )
-    return queue, "local"
+        if fsrs_days:
+            due = now + fsrs_days * 86400
+            queue.append(
+                {
+                    "knowledge_point": weak.knowledge_point,
+                    "offset_days": fsrs_days,
+                    "due_date": time.strftime("%Y-%m-%d", time.localtime(due)),
+                    "question": question,
+                    "item_id": weak.item_id,
+                    "scheduler": "fsrs",
+                }
+            )
+    return queue, ("local+fsrs" if fsrs_days else "local")
 
 
 def _call_base_scheduler(
