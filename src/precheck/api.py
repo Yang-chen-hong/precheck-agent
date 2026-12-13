@@ -1023,6 +1023,7 @@ INDEX_HTML = r"""<!doctype html>
         <div class="inner">
           <div class="inputbar">
             <button class="ibtn" id="attach" title="上传提交包（.zip）">＋</button>
+    <button class="ibtn" id="attachAssignment" title="作业要求检查：先选要求，再选你的稿件">📄</button>
             <input type="file" id="file" accept=".zip" hidden>
             <textarea id="msg" rows="1" placeholder="问我任何问题，或拖个 .zip 让我检查提交包"></textarea>
             <button class="send" id="send">发送</button>
@@ -1372,6 +1373,7 @@ async function doCheck(file){
            report: j.report_url, checks: 1};
       convs.unshift(c);
     } else {
+      c.assignment = true;
       c.crit = j.stats.critical;
       c.warn = j.stats.warning;
       c.ts = Date.now();
@@ -1613,6 +1615,63 @@ $('file').addEventListener('change', e => {
   if (f) doCheck(f);
   e.target.value = '';
 });
+
+/* ---------- 作业要求检查（对话内第二种输入）---------- */
+$('attachAssignment').addEventListener('click', () => pickAssignmentFiles());
+
+function pickAssignmentFiles(){
+  const reqInput = document.createElement('input');
+  reqInput.type = 'file';
+  reqInput.accept = '.docx,.pdf,.md,.txt';
+  reqInput.onchange = () => {
+    const reqFile = reqInput.files[0];
+    if (!reqFile) return;
+    const subInput = document.createElement('input');
+    subInput.type = 'file';
+    subInput.accept = '.docx,.pdf,.md,.txt';
+    subInput.onchange = () => {
+      const subFile = subInput.files[0];
+      if (subFile) doAssignmentCheck(reqFile, subFile);
+    };
+    subInput.click();
+  };
+  reqInput.click();
+}
+
+async function doAssignmentCheck(reqFile, subFile){
+  const e = $('empty');
+  if (e) e.remove();
+  me('<div class="bubble">📄 ' + esc(reqFile.name) + '　＋　' + esc(subFile.name) + '</div>');
+  const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在对照要求逐条检查…（约 30–60 秒）</div>');
+
+  const fd = new FormData();
+  fd.append('requirement', reqFile);
+  fd.append('submission', subFile);
+
+  try{
+    const r = await api('/api/assignment/session', { method:'POST', body: fd });
+    const j = await r.json();
+    if (!r.ok || j.ok === false) throw new Error(j.detail || j.error || ('HTTP ' + r.status));
+    pending.remove();
+    j.zip = subFile.name;
+
+    const tid = j.thread_id || j.session_id;
+    let c = convs.find(x => x.sid === tid);
+    if (!c){
+      c = {sid: tid, zip: subFile.name, ts: Date.now(),
+           crit: j.stats.critical, warn: j.stats.warning,
+           report: j.report_url, checks: 1, assignment: true};
+      convs.unshift(c);
+    }
+    cur = c;
+    renderSide(); updateHead();
+    renderResult(j);
+    setTimeout(() => ask('先改哪个？', true), 350);
+  }catch(err){
+    pending.remove();
+    say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
+  }
+}
 
 $('send').addEventListener('click', () => {
   const v = $('msg').value.trim();
