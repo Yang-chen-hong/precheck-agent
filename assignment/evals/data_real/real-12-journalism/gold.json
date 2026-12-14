@@ -1,0 +1,50 @@
+{
+  "case_id": "real-12-journalism",
+  "major": "新闻",
+  "submission_name": "202530224014_杨陈宏_采访报道.docx",
+  "description": "新闻 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_采访报道",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "字数不少于1500字",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3",
+      "key": "开头两段内交代新闻由头",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "采访对象不少于3人含利益相关方与专家",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "直接引语不少于5处并标注身份",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "数据注明来源机构报告时间",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R7",
+      "key": "涉及争议给出被指控方回应",
+      "verdict": "达标",
+      "mandatory": true
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "case_id": "real-04-math-modeling",
+  "major": "数学",
+  "submission_name": "202530224014_杨陈宏_建模论文.docx",
+  "description": "数学 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_建模论文",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "论文不少于2000字",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "摘要含关键词",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "问题重述模型假设符号说明",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "模型建立与求解",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3d",
+      "key": "结果分析与检验",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3e",
+      "key": "模型评价与推广",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "摘要写明方法结果结论",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "模型给出完整数学表达式",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "结果有数值并做灵敏度分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R7",
+      "key": "参考文献至少4篇含1篇外文",
+      "verdict": "缺失",
+      "mandatory": true
+    }
+  ]
+}

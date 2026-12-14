@@ -1,0 +1,123 @@
+[
+  {
+    "assignment_id": "case-03-compliant",
+    "submission_name": "submission.md",
+    "deadline": "2026-10-20",
+    "rows": [
+      {
+        "item_id": "R1",
+        "desc": "文件命名为「学号_姓名_课设报告.docx」",
+        "type": "format",
+        "weight": 5,
+        "mandatory": true,
+        "source_quote": "提交课程设计报告一份，文件命名为「学号_姓名_课设报告.docx」",
+        "coverage": "none",
+        "evidence_quote": "",
+        "evidence_location": "",
+        "verdict": "缺失",
+        "reason": "稿件中未找到能支撑该要求的段落",
+        "fix_suggestion": "按老师要求调整文件格式/命名/排版，改完重新导出。"
+      },
+      {
+        "item_id": "R2",
+        "desc": "报告正文不少于 2000 字",
+        "type": "quantity",
+        "weight": 4,
+        "mandatory": true,
+        "source_quote": "报告正文不少于 2000 字。",
+        "coverage": "none",
+        "evidence_quote": "",
+        "evidence_location": "",
+        "verdict": "缺失",
+        "reason": "稿件中未找到能支撑该要求的段落",
+        "fix_suggestion": "补充内容直到满足「报告正文不少于 2000 字」的数量要求。"
+      },
+      {
+        "item_id": "R3",
+        "desc": "同时提交源代码压缩包，含 README",
+        "type": "format",
+        "weight": 4,
+        "mandatory": true,
+        "source_quote": "同时提交源代码压缩包，包里要有 README 说明如何运行。",
+        "coverage": "none",
+        "evidence_quote": "",
+        "evidence_location": "",
+        "verdict": "缺失",
+        "reason": "稿件中未找到能支撑该要求的段落",
+        "fix_suggestion": "按老师要求调整文件格式/命名/排版，改完重新导出。"
+      },
+      {
+        "item_id": "R4",
+        "desc": "报告需包含「需求分析」一节",
+        "type": "content",
+        "weight": 3,
+        "mandatory": true,
+        "source_quote": "报告需包含「需求分析」一节，说明系统的功能需求与非功能需求。",
+        "coverage": "full",
+        "evidence_quote": "## 需求分析",
+        "evidence_location": "P1",
+        "verdict": "达标",
+        "reason": "有独立的需求分析一节，含功能与非功能需求",
+        "fix_suggestion": "在报告中补一节，对应「报告需包含「需求分析」一节」，写清做法与依据。"
+      },
+      {
+        "item_id": "R5",
+        "desc": "报告需包含「数据库设计」一节",
+        "type": "content",
+        "weight": 3,
+        "mandatory": true,
+        "source_quote": "报告需包含「数据库设计」一节，给出 E-R 图或表结构设计。",
+        "coverage": "full",
+        "evidence_quote": "## 数据库设计",
+        "evidence_location": "P1",
+        "verdict": "达标",
+        "reason": "有数据库设计一节，给出四张表结构",
+        "fix_suggestion": "在报告中补一节，对应「报告需包含「数据库设计」一节」，写清做法与依据。"
+      },
+      {
+        "item_id": "R6",
+        "desc": "报告需包含「系统实现」一节",
+        "type": "content",
+        "weight": 3,
+        "mandatory": true,
+        "source_quote": "报告需包含「系统实现」一节，说明关键功能的实现思路。",
+        "coverage": "full",
+        "evidence_quote": "## 系统实现",
+        "evidence_location": "P1",
+        "verdict": "达标",
+        "reason": "有系统实现一节，说明发布/搜索/下单思路",
+        "fix_suggestion": "在报告中补一节，对应「报告需包含「系统实现」一节」，写清做法与依据。"
+      },
+      {
+        "item_id": "R7",
+        "desc": "报告需包含「测试与结果分析」一节",
+        "type": "content",
+        "weight": 4,
+        "mandatory": true,
+        "source_quote": "报告需包含「测试与结果分析」一节，给出测试用例与运行结果。",
+        "coverage": "none",
+        "evidence_quote": "",
+        "evidence_location": "",
+        "verdict": "缺失",
+        "reason": "稿件中未找到能支撑该要求的段落",
+        "fix_suggestion": "在报告中补一节，对应「报告需包含「测试与结果分析」一节」，写清做法与依据。"
+      },
+      {
+        "item_id": "R8",
+        "desc": "参考文献不少于 3 篇且正文标注引用",
+        "type": "cite",
+        "weight": 3,
+        "mandatory": true,
+        "source_quote": "参考文献不少于 3 篇，正文中要有引用标注。",
+        "coverage": "partial",
+        "evidence_quote": "王珊. 数据库系统概论",
+        "evidence_location": "P1",
+        "verdict": "部分达标",
+        "reason": "参考文献只有 2 篇，且正文未标注引用序号",
+        "fix_suggestion": "补到 3 篇，并在正文相应位置标注 [1][2]。"
+      }
+    ],
+    "dropped_items": [],
+    "case_id": "case-03-compliant"
+  }
+]

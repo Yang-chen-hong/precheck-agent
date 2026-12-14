@@ -120,3 +120,33 @@ DeepSeek-V3 主力，Qwen 备，Ollama 本地兜底（断网也能答辩）。
 ## 许可证
 
 MIT
+
+---
+
+## 两条能力线（本仓库）
+
+| 能力线 | 做什么 | 代码 | 交付物 |
+|---|---|---|---|
+| ① 提交包预检 | 按 23 条规则检查课程设计提交包 | `src/precheck/rules/`、`kernel/`、`multi/` | `docs/00–12` |
+| ② 作业要求检查 | 老师的一段要求 → 逐条清单 → 在稿件里找证据 → 判定与报告 | `src/precheck/assignment/`（13 模块） | **`assignment/`**（docs 01–10、evals、screenshots） |
+
+两条线共用同一个 T-A-O 内核、同一套 LLM 接口、同一个 Web 工作台。
+
+### 仓库怎么组织
+
+```
+precheck-agent/                ← 主入口：平台 + 两条能力线 + 全部交付物
+├── src/precheck/              代码（assignment/ 是作业检查的 13 个模块）
+├── docs/                      预检线文档 00–12
+└── assignment/                作业检查线交付物
+    ├── docs/                  01 方案书 … 10 GitHub 代码地图
+    ├── evals/                 12 份跨专业评测集 + 指标脚本 + 结果
+    └── screenshots/           6 张真机截图
+
+DeepTutor（fork）              ← 开源基座：同一套能力以扩展形式装入
+└── feature/assignment-checker 分支：13 模块 + 1 个 Skill，0 处改框架代码
+```
+
+**为什么基座一定是独立仓库**：DeepTutor 是别人的 Apache-2.0 项目，GitHub 的 fork 机制天然产生一个独立仓库；
+把 9 万个文件的上游代码并进来既没必要，也会丢掉 fork 关系与许可证归属。所以用「主仓库 + fork」两个仓库，
+作业检查的**交付物（文档 / 评测 / 截图）全部并入本仓库**，不再单独占一个仓库。

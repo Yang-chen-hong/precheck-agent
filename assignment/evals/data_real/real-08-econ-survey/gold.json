@@ -1,0 +1,74 @@
+{
+  "case_id": "real-08-econ-survey",
+  "major": "经济学",
+  "submission_name": "202530224014_杨陈宏_调研报告.docx",
+  "description": "经济学 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_调研报告",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "报告不少于2500字",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "研究背景与问题",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "文献综述",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "研究设计含抽样方法",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3d",
+      "key": "数据分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3e",
+      "key": "结论与建议",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "报告样本量与有效回收率并使用统计方法",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "结论与研究问题对应",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "参考文献不少于5篇作者年份格式",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R7",
+      "key": "问卷全文作为附录",
+      "verdict": "缺失",
+      "mandatory": true
+    }
+  ]
+}

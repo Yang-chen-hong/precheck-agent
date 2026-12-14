@@ -1,0 +1,56 @@
+{
+  "case_id": "real-05-en-translation",
+  "major": "英语",
+  "submission_name": "翻译实践报告.docx",
+  "description": "英语 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_翻译报告",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "报告用中文不少于1000字",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "源文本简介100字以内",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "译文不少于600字",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "译例分析至少5例含原文译文分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "译例说明翻译策略",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "译文与原文对应不漏译整段",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "参考文献至少2项含翻译理论著作",
+      "verdict": "缺失",
+      "mandatory": true
+    }
+  ]
+}

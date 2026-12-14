@@ -1,0 +1,44 @@
+{
+  "case_id": "real-10-med-case",
+  "major": "医学",
+  "submission_name": "病例分析.docx",
+  "description": "医学 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_病例分析",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "字数不少于1500字",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3",
+      "key": "采用SOAP格式",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "至少3个鉴别诊断并说明排除依据",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "引用至少2条指南文献并标注年份",
+      "verdict": "部分达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "患者信息脱敏",
+      "verdict": "达标",
+      "mandatory": true
+    }
+  ]
+}

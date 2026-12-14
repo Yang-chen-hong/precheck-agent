@@ -1,0 +1,55 @@
+{
+  "case_id": "case-02-format-violation",
+  "description": "格式违规：文件名不含学号姓名、正文不足 2000 字、引用无正文标注",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件命名为学号_姓名_课设报告",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "正文不少于2000字",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3",
+      "key": "提交源代码压缩包与README",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "需求分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "数据库设计",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R6",
+      "key": "系统实现",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R7",
+      "key": "测试与结果分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R8",
+      "key": "参考文献不少于3篇且正文标注引用",
+      "verdict": "部分达标",
+      "mandatory": true
+    }
+  ],
+  "submission_name": "数据库课设.docx"
+}

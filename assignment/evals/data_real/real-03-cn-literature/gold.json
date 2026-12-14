@@ -1,0 +1,56 @@
+{
+  "case_id": "real-03-cn-literature",
+  "major": "汉语言文学",
+  "submission_name": "读书报告.docx",
+  "description": "汉语言文学 · 构造集 v2",
+  "items": [
+    {
+      "item_id": "R1",
+      "key": "文件名为学号_姓名_读书报告",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R2",
+      "key": "字数1500到3000字",
+      "verdict": "缺失",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3a",
+      "key": "作品基本信息含作者版本初版时间",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3b",
+      "key": "内容概述不超过全文三分之一",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3c",
+      "key": "文本细读至少引用3处原文并分析",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R3d",
+      "key": "个人评价与文学史定位",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R4",
+      "key": "引文标注页码",
+      "verdict": "达标",
+      "mandatory": true
+    },
+    {
+      "item_id": "R5",
+      "key": "参考文献至少3项含1篇学术论文",
+      "verdict": "缺失",
+      "mandatory": true
+    }
+  ]
+}
