@@ -27,6 +27,18 @@ SYSTEM_PROMPT = """你是作业检查助手。给你一份老师的要求和一�
 
 规则：只输出 JSON；判定要克制，看不清就写"部分达标"。"""
 
+# 对照组 B：仍然一次调用、仍然看全文，但额外要求它给出"稿件原文片段"。
+# 用途：把"多了一步证据要求"与"判定时看不到全文"这两件事拆开做消融。
+SYSTEM_PROMPT_EVIDENCE = """你是作业检查助手。给你一份老师的要求和一份学生稿件，请逐条判断是否达标，
+并且为每条要求给出稿件里的原文片段作为证据。
+
+输出 JSON：{"items":[{"id":"R1","desc":"要求要点","mandatory":true,
+"verdict":"达标|部分达标|缺失|不适用","reason":"理由",
+"evidence_quote":"稿件中的原文片段（逐字复制，找不到就留空字符串）"}]}
+
+规则：只输出 JSON；evidence_quote 必须是稿件里真实存在的英文/中文字符，不要改写；
+找不到证据时 evidence_quote 留空，并据此保守判定。"""
+
 USER_PROMPT_TEMPLATE = """【老师的要求】
 ---
 {requirement_text}
@@ -39,6 +51,18 @@ USER_PROMPT_TEMPLATE = """【老师的要求】
 
 逐条判断是否达标，输出 JSON。"""
 
+USER_PROMPT_EVIDENCE = """【老师的要求】
+---
+{requirement_text}
+---
+
+【学生稿件】
+---
+{submission_text}
+---
+
+逐条判断是否达标，并为每条给出稿件里的原文证据，输出 JSON。"""
+
 
 async def run_baseline(
     requirement_text: str,
@@ -46,17 +70,20 @@ async def run_baseline(
     *,
     submission_name: str = "submission",
     assignment_id: str = "baseline",
+    with_evidence: bool = False,
 ) -> tuple[CheckReport, list[dict[str, Any]]]:
     """单段式基线：一次调用直接拿判定。
 
     Returns:
         (report, dropped)。baseline 不做证据定位，所以 `Evidence` 一律为 none。
     """
-    prompt = USER_PROMPT_TEMPLATE.format(
+    template = USER_PROMPT_EVIDENCE if with_evidence else USER_PROMPT_TEMPLATE
+    system_prompt = SYSTEM_PROMPT_EVIDENCE if with_evidence else SYSTEM_PROMPT
+    prompt = template.format(
         requirement_text=requirement_text[:20000],
         submission_text=_with_metadata(submission_text, submission_name)[:30000],
     )
-    raw = await call_llm(prompt, SYSTEM_PROMPT)
+    raw = await call_llm(prompt, system_prompt)
     payload = _loads_json(raw) or {}
     entries = payload.get("items") or []
 
@@ -80,7 +107,16 @@ async def run_baseline(
             mandatory=bool(entry.get("mandatory", True)),
             source_quote=str(entry.get("desc") or "").strip() or "（baseline 未保留原文）",
         )
-        evidence = Evidence(item_id=item.id, evidence_quote="", evidence_location="", coverage=Coverage.none)
+        quote = str(entry.get("evidence_quote") or "").strip() if with_evidence else ""
+        evidence = Evidence(
+            item_id=item.id,
+            evidence_quote=quote,
+            evidence_location="",
+            coverage=Coverage.full if quote else Coverage.none,
+        )
+        if with_evidence and quote:
+            # 与两段式同一把尺：稿子里找不到的引文作废
+            evidence = evidence.verified(submission_text)
         judgement = Judgement(
             item_id=item.id,
             verdict=verdict,

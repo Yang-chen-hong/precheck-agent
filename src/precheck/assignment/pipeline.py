@@ -21,11 +21,10 @@ from .schemas import CheckReport, Evidence, Judgement, ReportRow, Rubric
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_SUFFIXES = {".md", ".txt", ".docx", ".pdf"}
+from .parsers import DocumentParseError, parse_document, supported_suffixes
 
-
-class DocumentParseError(RuntimeError):
-    """文档解析失败（格式不支持 / 扫描件无文字层）。"""
+# 兼容旧调用方：`from .pipeline import SUPPORTED_SUFFIXES`
+SUPPORTED_SUFFIXES = supported_suffixes()
 
 
 @dataclass
@@ -143,91 +142,11 @@ def _with_metadata(submission_text: str, submission_name: str) -> str:
     依据不在正文段落里，只在文件名和字数量上。不告诉模型，它只能瞎猜——
     实测中这类条目是错判的主要来源。
     """
-    chars = len(re.sub(r"\s+", "", submission_text))
+    from .format_checks import count_chars
+
+    chars = count_chars(submission_text)
     header = f"【提交文件信息】文件名：{submission_name}；正文约 {chars} 字"
     return f"{header}\n\n{submission_text}"
-
-
-def parse_document(path: str | pathlib.Path) -> str:
-    """解析文档为纯文本。
-
-    支持 .md/.txt/.docx/.pdf。PDF 没有文字层时抛 `DocumentParseError`，
-    而不是返回空串——空串会让上层误以为"稿件是空的"。
-    """
-    file_path = pathlib.Path(path)
-    if not file_path.exists():
-        raise DocumentParseError(f"文件不存在：{file_path}")
-
-    suffix = file_path.suffix.lower()
-    if suffix not in SUPPORTED_SUFFIXES:
-        raise DocumentParseError(
-            f"不支持的格式 {suffix}；支持 {', '.join(sorted(SUPPORTED_SUFFIXES))}"
-        )
-
-    if suffix in {".md", ".txt"}:
-        return _normalize_text(file_path.read_text(encoding="utf-8", errors="ignore"))
-
-    if suffix == ".docx":
-        return _normalize_text(_read_docx(file_path))
-
-    return _normalize_text(_read_pdf(file_path))
-
-
-def _read_docx(path: pathlib.Path) -> str:
-    try:
-        from docx import Document
-    except ImportError as exc:  # 基座自带 python-docx（skills/builtin/docx 依赖它）
-        raise DocumentParseError("缺少 python-docx，无法解析 docx") from exc
-
-    try:
-        document = Document(str(path))
-    except Exception as exc:  # noqa: BLE001 - 损坏的 docx
-        raise DocumentParseError(f"docx 打不开：{exc}") from exc
-
-    blocks: list[str] = []
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-        if not text:
-            continue
-        # 标题段落加 markdown 前缀，保留章节结构给定位阶段用
-        style = (paragraph.style.name or "").lower() if paragraph.style else ""
-        if style.startswith("heading"):
-            blocks.append(f"## {text}")
-        else:
-            blocks.append(text)
-    return "\n\n".join(blocks)
-
-
-def _read_pdf(path: pathlib.Path) -> str:
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        try:
-            from PyPDF2 import PdfReader  # type: ignore[no-redef]
-        except ImportError as exc:
-            raise DocumentParseError("缺少 PDF 解析库（pypdf），无法解析 pdf") from exc
-
-    try:
-        reader = PdfReader(str(path))
-    except Exception as exc:  # noqa: BLE001
-        raise DocumentParseError(f"pdf 打不开：{exc}") from exc
-
-    pages: list[str] = []
-    for index, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or "").strip()
-        if text:
-            pages.append(f"[第 {index} 页]\n{text}")
-    if not pages:
-        raise DocumentParseError("PDF 没有文字层（可能是扫描件），请先 OCR")
-    return "\n\n".join(pages)
-
-
-def _normalize_text(text: str) -> str:
-    """统一换行、压缩多余空行，保留段落分隔（定位阶段靠段落切分）。"""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"[ \t]+\n", "\n", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
 
 
 __all__ = ["run_check", "CheckResult", "parse_document", "DocumentParseError"]

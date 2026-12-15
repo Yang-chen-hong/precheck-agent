@@ -1,4 +1,4 @@
-"""LLM 适配层：默认走基座的 provider 配置，可用环境变量覆盖。
+﻿"""LLM 适配层：默认走基座的 provider 配置，可用环境变量覆盖。
 
 为什么需要这层：
 - 正常部署时，基座从 `data/user/settings/model_catalog.json` 读 provider，直接调

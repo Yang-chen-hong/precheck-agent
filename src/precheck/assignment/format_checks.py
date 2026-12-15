@@ -21,10 +21,15 @@ _WORD_COUNT = re.compile(r"(?:不少于|至少|不低于|大于等于)\s*(\d+)\s
 _WORD_LIMIT = re.compile(r"(?:不超过|不多于|不得超过|以内|以下)\s*(\d+)\s*(?:字|字符)")
 _PAGE_COUNT = re.compile(r"(?:不少于|至少|不低于)\s*(\d+)\s*页")
 _HEADING = re.compile(r"^(#{1,6})\s*(.+)$")
+_PAGE_MARK = re.compile(r"\[第\s*\d+\s*页\]")
 
 
 def split_sections(text: str) -> dict[str, str]:
-    """按 Markdown 标题切分章节，返回 {标题: 该节正文（含标题行）}。"""
+    """按 Markdown 标题切分章节，返回 {标题: 该节正文（含标题行）}。
+
+    编号标题（"一、案情摘要"）由各格式的解析器在解析阶段补成 Markdown 标题，
+    这里只认 `#` 开头的行 —— 避免把正文里的编号列表误当成章节。
+    """
     sections: dict[str, str] = {}
     current = ""
     buffer: list[str] = []
@@ -44,7 +49,9 @@ def split_sections(text: str) -> dict[str, str]:
 
 def count_chars(text: str) -> int:
     """统计有效字符数（去空白），与报告里的"正文约 N 字"口径一致。"""
-    return len(re.sub(r"\s+", "", text or ""))
+    # PDF 解析会插入 [第 N 页] 标记；它不属于正文，字数统计前剔除，保证跨格式一致
+    cleaned = _PAGE_MARK.sub("", text or "")
+    return len(re.sub(r"\s+", "", cleaned))
 
 
 def verdict_for_count(actual: int, required: int, *, upper: bool = False, section: bool = False) -> str:
