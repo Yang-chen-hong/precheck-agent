@@ -1047,6 +1047,10 @@ body.over .empty{border-color:var(--accent);background:var(--accent-bg)}
   font-size:12.5px;padding:7px 0;border-radius:6px;cursor:pointer;transition:.15s;
 }
 .ltabs button.on{background:var(--panel2);color:var(--fg);font-weight:600;border:1px solid var(--line)}
+.roles{display:flex;gap:6px;margin:0 0 14px}
+.roles button{flex:1;padding:10px 8px;border-radius:10px;border:1px solid var(--line);background:var(--bg2);color:var(--dim);font-size:13px;cursor:pointer;font-family:inherit}
+.roles button:hover{color:var(--fg)}
+.roles button.on{background:var(--accent-bg);border-color:var(--accent-line);color:var(--fg);font-weight:600}
 .lcard input{
   width:100%;margin-bottom:10px;background:var(--bg2);border:1px solid var(--line);
   border-radius:9px;padding:11px 13px;color:var(--fg);font:13.5px inherit;outline:none;transition:.15s;
@@ -1095,8 +1099,12 @@ body.over .empty{border-color:var(--accent);background:var(--accent-bg)}
 <div class="login" id="login">
   <div class="lcard">
     <div class="logo">学</div>
-    <h2>学生工作台</h2>
-    <p class="lsub">登录后查看自己的检查记录</p>
+    <h2 id="lTitle">学生工作台</h2>
+    <p class="lsub" id="lSub">登录后查看自己的检查记录</p>
+    <div class="roles" id="roles">
+      <button class="on" data-role="student">我是学生</button>
+      <button data-role="teacher">我是老师</button>
+    </div>
     <div class="ltabs">
       <button class="on" data-mode="login">登录</button>
       <button data-mode="reg">注册</button>
@@ -1810,6 +1818,21 @@ document.addEventListener('drop', e => {
 
 /* ---------- 登录 ---------- */
 let LMODE = 'login';
+let ROLE = localStorage.getItem('pk_role') === 'teacher' ? 'teacher' : 'student';
+
+function applyRole(){
+  const isTeacher = ROLE === 'teacher';
+  $('lTitle').textContent = isTeacher ? '教师端 · 班级批量检查' : '学生工作台';
+  $('lSub').textContent = isTeacher
+    ? '登录后一次上传一个班的稿件，出班级共性缺失'
+    : '登录后查看自己的检查记录';
+  document.querySelectorAll('#roles button').forEach(x => x.classList.toggle('on', x.dataset.role === ROLE));
+  $('lgo').textContent = LMODE === 'login' ? '登录' : '注册并登录';
+}
+
+document.querySelectorAll('#roles button').forEach(b => {
+  b.addEventListener('click', () => { ROLE = b.dataset.role; applyRole(); $('lerr').textContent = ''; });
+});
 
 document.querySelectorAll('.ltabs button').forEach(b => {
   b.addEventListener('click', () => {
@@ -1841,6 +1864,7 @@ function doLogout(msg){
   TOKEN = ''; ME = '';
   localStorage.removeItem('pk_token');
   localStorage.removeItem('pk_user');
+  localStorage.removeItem('pk_role');
   convs = []; cur = null;
   inner.innerHTML = '';
   // 回到登录模式，避免停在"注册"页再点一次变成重复注册
@@ -1870,7 +1894,12 @@ async function submitAuth(){
     TOKEN = j.token; ME = j.username;
     localStorage.setItem('pk_token', TOKEN);
     localStorage.setItem('pk_user', ME);
+    localStorage.setItem('pk_role', ROLE);
     $('lp').value = '';
+    if (ROLE === 'teacher'){
+      location.href = '/teacher';
+      return;
+    }
     hideLogin();
     await boot();
   }catch(err){
@@ -2820,6 +2849,8 @@ async function boot(){
     newChat();
   }
 }
+
+applyRole();
 
 if (!TOKEN){
   showLogin('');

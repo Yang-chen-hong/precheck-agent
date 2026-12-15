@@ -607,7 +607,7 @@ button:disabled{opacity:.5;cursor:default}
 </style></head><body><div class="wrap">
 <div class="top">
   <h1>教师端 · 班级批量检查</h1>
-  <a class="back" href="/">← 学生工作台</a>
+  <a class="back" href="/" onclick="localStorage.removeItem('pk_role');">← 学生工作台</a>
 </div>
 <div class="sub">一次上传一个班的稿件 + 一份老师要求 → 出班级共性缺失（要求只抽一次，条目编号全班可比）</div>
 
