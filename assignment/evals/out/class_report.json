@@ -1,0 +1,235 @@
+{
+  "students": 7,
+  "failed": 0,
+  "requirement_count": 16,
+  "avg_pass_rate": 50.0,
+  "risk_counts": {
+    "中": 1,
+    "高": 6
+  },
+  "items": [
+    {
+      "id": "R2",
+      "desc": "报告正文不少于 1500 字",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 4,
+      "partial": 3,
+      "missing_rate": 57.1
+    },
+    {
+      "id": "R10",
+      "desc": "数据库设计部分列出主要表结构",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 1,
+      "partial": 6,
+      "missing_rate": 14.3
+    },
+    {
+      "id": "R11",
+      "desc": "系统实现部分说明发布、查询、下单三类关键功能的实现思路",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 0,
+      "partial": 7,
+      "missing_rate": 0.0
+    },
+    {
+      "id": "R15",
+      "desc": "参考文献不少于 3 篇",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 2,
+      "partial": 5,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R16",
+      "desc": "正文中要有引用标注（如 [1]）",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 2,
+      "partial": 5,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R9",
+      "desc": "数据库设计部分给出 E-R 图",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 0,
+      "partial": 6,
+      "missing_rate": 0.0
+    },
+    {
+      "id": "R12",
+      "desc": "测试与结果分析部分给出测试用例",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 2,
+      "partial": 2,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R13",
+      "desc": "测试与结果分析部分给出预期结果",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 2,
+      "partial": 1,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R6",
+      "desc": "报告须包含「测试与结果分析」一节",
+      "mandatory": true,
+      "weight": 5,
+      "missing": 2,
+      "partial": 0,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R1",
+      "desc": "报告文件命名为「学号_姓名_课设报告」",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 2,
+      "partial": 0,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R14",
+      "desc": "测试与结果分析部分给出实际结果",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 2,
+      "partial": 0,
+      "missing_rate": 28.6
+    },
+    {
+      "id": "R4",
+      "desc": "报告须包含「数据库设计」一节",
+      "mandatory": true,
+      "weight": 5,
+      "missing": 1,
+      "partial": 0,
+      "missing_rate": 14.3
+    },
+    {
+      "id": "R5",
+      "desc": "报告须包含「系统实现」一节",
+      "mandatory": true,
+      "weight": 5,
+      "missing": 1,
+      "partial": 0,
+      "missing_rate": 14.3
+    },
+    {
+      "id": "R3",
+      "desc": "报告须包含「需求分析」一节",
+      "mandatory": true,
+      "weight": 5,
+      "missing": 0,
+      "partial": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "id": "R7",
+      "desc": "需求分析部分说明系统的功能需求",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 0,
+      "partial": 0,
+      "missing_rate": 0.0
+    },
+    {
+      "id": "R8",
+      "desc": "需求分析部分说明系统的非功能需求",
+      "mandatory": true,
+      "weight": 4,
+      "missing": 0,
+      "partial": 0,
+      "missing_rate": 0.0
+    }
+  ],
+  "rows": [
+    {
+      "name": "202530224001_张伟_数据库课设报告.md",
+      "pass_rate": 56.2,
+      "missing": 0,
+      "hard_missing": 0,
+      "risk": "中",
+      "top_issues": [
+        "报告正文不少于 1500 字",
+        "数据库设计部分给出 E-R 图"
+      ]
+    },
+    {
+      "name": "202530224002_李娜_数据库课设报告.md",
+      "pass_rate": 37.5,
+      "missing": 5,
+      "hard_missing": 5,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「测试与结果分析」一节",
+        "报告正文不少于 1500 字"
+      ]
+    },
+    {
+      "name": "202530224003_王强_数据库课设报告.md",
+      "pass_rate": 62.5,
+      "missing": 2,
+      "hard_missing": 2,
+      "risk": "高",
+      "top_issues": [
+        "参考文献不少于 3 篇",
+        "正文中要有引用标注（如 [1]）"
+      ]
+    },
+    {
+      "name": "202530224004_陈静_数据库课设报告.md",
+      "pass_rate": 50.0,
+      "missing": 3,
+      "hard_missing": 3,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「数据库设计」一节",
+        "报告正文不少于 1500 字"
+      ]
+    },
+    {
+      "name": "202530224006_赵磊_数据库课设报告.md",
+      "pass_rate": 43.8,
+      "missing": 7,
+      "hard_missing": 7,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「测试与结果分析」一节",
+        "报告正文不少于 1500 字"
+      ]
+    },
+    {
+      "name": "数据库课设报告_刘洋.md",
+      "pass_rate": 56.2,
+      "missing": 1,
+      "hard_missing": 1,
+      "risk": "高",
+      "top_issues": [
+        "报告文件命名为「学号_姓名_课设报告」",
+        "报告正文不少于 1500 字"
+      ]
+    },
+    {
+      "name": "课设报告_孙雷.md",
+      "pass_rate": 43.8,
+      "missing": 3,
+      "hard_missing": 3,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「系统实现」一节",
+        "报告文件命名为「学号_姓名_课设报告」"
+      ]
+    }
+  ]
+}

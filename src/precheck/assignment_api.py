@@ -22,6 +22,7 @@ from fastapi import APIRouter, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from .assignment import DocumentParseError, parse_document, run_check
+from .assignment.batch import check_batch, render_class_report, summarize
 from .assignment.learning_loop import run_learning_loop
 from .assignment.reminders import parse_deadline
 
@@ -506,3 +507,148 @@ $('go').onclick = async () => {
   finally{ btn.disabled=false; btn.textContent='开始检查'; }
 };
 </script></body></html>"""
+
+
+# ---------- 教师端：一个班批量检查 ----------
+
+
+@router.post("/api/teacher/batch")
+async def api_teacher_batch(
+    requirement: UploadFile | None = File(None),
+    requirement_text: str = Form(""),
+    submissions: list[UploadFile] = File(...),
+):
+    """教师端批量：一份要求 + 多份稿件 → 班级共性报告。
+
+    要求文档只抽一次 rubric，全班复用（省调用，且条目编号一致才能横向统计）。
+    """
+    if not submissions:
+        return JSONResponse({"ok": False, "error": "请至少上传一份稿件"}, status_code=400)
+    if len(submissions) > 60:
+        return JSONResponse({"ok": False, "error": "一次最多 60 份稿件"}, status_code=400)
+    if requirement is None and not requirement_text.strip():
+        return JSONResponse(
+            {"ok": False, "error": "请上传老师的要求文档，或直接粘贴要求文字"}, status_code=400
+        )
+
+    failures: list[dict[str, str]] = []
+    pairs: list[tuple[str, str]] = []
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            if requirement is not None:
+                req_text = _save_and_parse(requirement, tmp, "requirement")
+            else:
+                req_text = requirement_text
+            for index, upload in enumerate(submissions):
+                name = upload.filename or f"submission_{index + 1}"
+                try:
+                    pairs.append((name, _save_and_parse(upload, tmp, f"sub{index}")))
+                except DocumentParseError as exc:
+                    failures.append({"name": name, "error": str(exc)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"读取文件失败：{exc}"}, status_code=500)
+
+    if not pairs:
+        return JSONResponse(
+            {"ok": False, "error": "没有可解析的稿件", "failures": failures}, status_code=400
+        )
+
+    try:
+        rubric, results, dropped = await check_batch(req_text, pairs)
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": f"批量检查失败：{exc}"}, status_code=500)
+
+    summary = summarize(rubric, results)
+    summary["failed"] = summary.get("failed", 0) + len(failures)
+    report_md = render_class_report(summary)
+    return {
+        "ok": True,
+        "summary": summary,
+        "report": report_md,
+        "report_html": _render_markdown(report_md),
+        "failures": failures,
+        "dropped_items": dropped,
+    }
+
+
+@router.get("/teacher", response_class=HTMLResponse)
+def teacher_page() -> str:
+    return TEACHER_PAGE
+
+
+TEACHER_PAGE = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>教师端 · 班级批量检查</title>
+<style>
+:root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--fg:#e6e8ee;--dim:#9aa4b2;--acc:#5b8cff;--bad:#ff5c5c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1150px;margin:0 auto;padding:32px 20px 80px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+h1{font-size:23px;margin:0}
+a.back{color:var(--dim);text-decoration:none;font-size:13px;border:1px solid var(--line);padding:7px 12px;border-radius:9px}
+.sub{color:var(--dim);font-size:13px;margin:6px 0 22px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+label{display:block;font-size:12px;color:var(--dim);margin:10px 0 6px}
+textarea,input[type=file]{background:#0d0f13;color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:9px 11px;font-size:13px;width:100%}
+textarea{min-height:90px;font-family:inherit}
+button{background:var(--acc);color:#fff;border:0;border-radius:9px;padding:11px 22px;font-size:14px;cursor:pointer;margin-top:14px}
+button:disabled{opacity:.5;cursor:default}
+.hint{color:var(--dim);font-size:12px;margin-top:10px}
+.report{background:#fff;color:#111;border-radius:12px;padding:26px 30px;margin-top:18px;overflow:auto}
+.report table{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0}
+.report th,.report td{border:1px solid #d5d9e0;padding:7px 9px;text-align:left;vertical-align:top}
+.report th{background:#f2f4f8}
+.report h1{font-size:21px;color:#111}
+.report h2{font-size:17px;margin-top:22px;border-bottom:1px solid #e3e6ec;padding-bottom:5px}
+.err{color:var(--bad);white-space:pre-wrap;margin-top:10px}
+</style></head><body><div class="wrap">
+<div class="top">
+  <h1>教师端 · 班级批量检查</h1>
+  <a class="back" href="/">← 学生工作台</a>
+</div>
+<div class="sub">一次上传一个班的稿件 + 一份老师要求 → 出班级共性缺失（要求只抽一次，条目编号全班可比）</div>
+
+<div class="panel">
+  <label>老师的要求（可粘贴文字，或上传文件——二选一）</label>
+  <textarea id="reqText" placeholder="例：报告不少于 1500 字，须包含需求分析、数据库设计、系统实现、测试与结果分析四节，参考文献不少于 3 篇，文件名写成「学号_姓名_课设报告.docx」"></textarea>
+  <input type="file" id="reqFile" accept=".docx,.pdf,.md,.txt" style="margin-top:8px">
+  <label>全班的稿件（可多选，docx / pdf / md / txt；一次最多 60 份）</label>
+  <input type="file" id="subs" accept=".docx,.pdf,.md,.txt" multiple>
+  <div class="hint">每份稿件会跑完整的两段式判定（先证据、后判定）；要求文档只抽取一次。</div>
+  <button id="go">开始批量检查</button>
+  <div class="hint">一次 6 份大约 1–2 分钟（并发 3）。</div>
+  <div id="err" class="err"></div>
+</div>
+<div id="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+$('go').addEventListener('click', async () => {
+  const files = $('subs').files;
+  if (!files.length) { $('err').textContent = '请先选择稿件文件'; return; }
+  const fd = new FormData();
+  fd.append('requirement_text', $('reqText').value);
+  if ($('reqFile').files[0]) fd.append('requirement', $('reqFile').files[0]);
+  for (const f of files) fd.append('submissions', f);
+  $('go').disabled = true; $('go').textContent = '检查中，请稍候…'; $('err').textContent = '';
+  $('out').innerHTML = '';
+  try {
+    const r = await fetch('/api/teacher/batch', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    $('out').innerHTML = '<div class="report">' + j.report_html + '</div>';
+    if (j.failures && j.failures.length) {
+      $('err').textContent = '有 ' + j.failures.length + ' 份解析失败：' + j.failures.map(f => f.name).join('、');
+    }
+  } catch (e) {
+    $('err').textContent = '批量检查失败：' + e.message;
+  } finally {
+    $('go').disabled = false; $('go').textContent = '开始批量检查';
+  }
+});
+</script>
+</div></body></html>"""
+

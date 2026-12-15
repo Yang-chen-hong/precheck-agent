@@ -95,6 +95,28 @@ async def run_check(
     rubric, dropped = await extract_requirement(requirement_text)
     logger.info("抽取完成：%d 条要求，deadline=%r", len(rubric.items), rubric.deadline)
 
+    return await evaluate_with_rubric(
+        rubric,
+        submission_text,
+        submission_name,
+        assignment_id=aid,
+        dropped=dropped,
+    )
+
+
+async def evaluate_with_rubric(
+    rubric: Rubric,
+    submission_text: str,
+    submission_name: str,
+    *,
+    assignment_id: str,
+    dropped: list[dict[str, Any]] | None = None,
+) -> CheckResult:
+    """用已有 rubric 检查一份稿件（不重新抽取）。
+
+    为什么单独提供这个入口：教师端批量检查时，要求文档只抽一次、全班复用同一份 rubric ——
+    省掉 N-1 次抽取调用，也保证每份稿子按同样的条目编号比较（否则编号漂移没法横向统计）。
+    """
     # 文件名与字数不在正文里，但"命名规范""不少于 N 字"这类要求要靠它们判断。
     # 作为元信息拼在正文前面：定位与引文校验都用这份 context，引文仍然可核对。
     document_context = _with_metadata(submission_text, submission_name)
@@ -118,10 +140,10 @@ async def run_check(
         for item in rubric.items
     ]
     report = CheckReport(
-        assignment_id=aid,
+        assignment_id=assignment_id,
         submission_name=submission_name,
         rows=rows,
-        dropped_items=dropped,
+        dropped_items=dropped or [],
         rubric=rubric,
     )
 
@@ -131,7 +153,7 @@ async def run_check(
         rubric=rubric,
         evidence=evidence,
         judgements=judgements,
-        dropped_items=dropped,
+        dropped_items=dropped or [],
     )
 
 
