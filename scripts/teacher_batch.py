@@ -21,7 +21,10 @@ from precheck.assignment.batch import check_batch, render_class_report, summariz
 from precheck.assignment.pipeline import parse_document  # noqa: E402
 
 SUFFIXES = {".md", ".txt", ".docx", ".pdf"}
-SKIP = {"requirement.md", "requirement.txt", "requirement.docx", "requirement.pdf"}
+SKIP = {
+    "requirement.md", "requirement.txt", "requirement.docx", "requirement.pdf",
+    "answer_key.md", "answer_key.txt", "answer_key.docx", "answer_key.pdf",
+}
 
 
 async def main_async(args) -> int:
@@ -58,7 +61,17 @@ async def main_async(args) -> int:
 
     print(f"准备检查 {len(submissions)} 份：{[n for n, _ in submissions]}")
 
-    rubric, results, _dropped = await check_batch(requirement_text, submissions)
+    answer_key_text = ""
+    if args.answer_key:
+        key_path = pathlib.Path(args.answer_key)
+        answer_key_text = (
+            key_path.read_text(encoding="utf-8")
+            if key_path.exists() and key_path.suffix.lower() in {".md", ".txt"}
+            else args.answer_key
+        )
+    rubric, results, _dropped = await check_batch(
+        requirement_text, submissions, answer_key_text=answer_key_text
+    )
     summary = summarize(rubric, results)
     report = render_class_report(summary)
     print(report)
@@ -85,6 +98,7 @@ def main() -> int:
     parser.add_argument("--submissions", help="稿件目录（或单个稿件）")
     parser.add_argument("--submission", action="append", help="追加一份稿件，可多次")
     parser.add_argument("--limit", type=int, default=60)
+    parser.add_argument("--answer-key", help="参考答案文件路径，或直接贴参考答案文字（可选）")
     parser.add_argument("--out", help="班级报告 markdown 输出")
     parser.add_argument("--json", help="汇总 JSON 输出")
     args = parser.parse_args()
