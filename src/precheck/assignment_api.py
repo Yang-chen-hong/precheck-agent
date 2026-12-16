@@ -808,6 +808,46 @@ html[data-theme="light"] .report::-webkit-scrollbar-thumb,
 html[data-theme="light"] .vbody::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16);background-clip:padding-box}
 
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== v2 结果区与细节修正 ===== */
+.err:empty{display:none}
+.empty .eico svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.go{width:auto;min-width:280px;margin:18px auto 0;display:block;padding:12px 44px;border-radius:12px}
+.res-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:14px;margin-top:14px}
+@media(max-width:900px){.res-grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.card h3{margin:0 0 14px;font-size:12px;color:var(--dim2);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.bars{display:flex;flex-direction:column;gap:12px}
+.bar-row{display:grid;grid-template-columns:minmax(0,1fr) 110px 48px;gap:10px;align-items:center}
+.bar-label{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar-label .tag{font-size:10.5px;color:var(--dim2);margin-left:6px}
+.bar-track{height:7px;background:var(--panel2);border-radius:6px;overflow:hidden}
+.bar-fill{height:100%;border-radius:6px;background:var(--red)}
+.bar-fill.warn{background:var(--amber)}
+.bar-fill.ok{background:var(--green)}
+.bar-val{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim);text-align:right}
+.advice-line{font-size:11.5px;color:var(--dim2);margin:-6px 0 4px 2px;line-height:1.55}
+.type-row{display:grid;grid-template-columns:120px 1fr 56px;gap:10px;align-items:center;margin-bottom:10px;font-size:12.5px}
+.rank-row{display:grid;grid-template-columns:30px minmax(0,1fr) 100px 64px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.rank-row:last-child{border-bottom:0}
+.rank-no{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;background:var(--panel2);color:var(--dim)}
+.rank-row.top1 .rank-no{background:var(--accent-bg);color:var(--accent);border:1px solid var(--accent-line)}
+.rank-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;text-align:center}
+.badge.high{background:rgba(240,100,95,.12);color:var(--red);border:1px solid rgba(240,100,95,.3)}
+.badge.mid{background:rgba(226,180,75,.12);color:var(--amber);border:1px solid var(--accent-line)}
+.badge.low{background:rgba(79,199,155,.12);color:var(--green);border:1px solid rgba(79,199,155,.3)}
+.advice-cards{display:flex;flex-direction:column;gap:10px;margin-top:4px}
+.advice-card{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:12.3px;line-height:1.62}
+.advice-card .ico{flex:none;width:20px;height:20px;border-radius:6px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;font-size:11px;font-weight:700;margin-top:1px}
+.fullreport{margin-top:14px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.fullreport summary{padding:12px 18px;cursor:pointer;font-size:12.5px;color:var(--dim);list-style:none;user-select:none}
+.fullreport summary::-webkit-details-marker{display:none}
+.fullreport summary::before{content:"▸ ";color:var(--accent)}
+.fullreport[open] summary::before{content:"▾ "}
+.fullreport[open] summary{border-bottom:1px solid var(--line)}
+.fullreport .report{border:0;border-radius:0 0 14px 14px;margin:0}
+.sec-note{color:var(--dim2);font-size:11.5px;margin:-8px 0 14px}
 </style></head><body>
 
 <div class="shell">
@@ -989,6 +1029,7 @@ $('go').addEventListener('click', async () => {
 
     if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
     renderReport(j);
+    setTimeout(() => out.scrollIntoView({behavior: 'smooth', block: 'start'}), 150);
     if (j.failures && j.failures.length){
       $('err').textContent = '有 ' + j.failures.length + ' 份解析失败：' +
         j.failures.map(f => f.name).join('、');
@@ -1004,7 +1045,16 @@ $('go').addEventListener('click', async () => {
   }
 });
 
-/* ===== 报告渲染 ===== */
+/* ===== 报告渲染 v2：统计卡 + 错误排名条形图 + 类型 + 学生排名 + 建议 ===== */
+function escHtml(s){
+  return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function riskBadge(r){
+  const cls = r === '高' ? 'high' : (r === '中' ? 'mid' : 'low');
+  return '<span class="badge ' + cls + '">' + escHtml(r || '低') + '</span>';
+}
+const TYPE_LABEL = {content:'内容/论点', format:'格式/排版', quantity:'数量/字数', cite:'引用/参考文献', other:'其他'};
+
 function renderReport(j){
   const box = $('out');
   const s = j.summary || {};
@@ -1012,23 +1062,93 @@ function renderReport(j){
   const failed = s.failed || 0;
   const avg = s.avg_pass_rate || 0;
   const riskMap = s.risk_counts || {};
-  // risk_counts key 可能是中文（高/中/低）或英文（high/mid/low），都兼容
-  const riskLoss = riskMap.high ?? riskMap['高'] ?? 0;
-  const riskWarn = riskMap.mid ?? riskMap['中'] ?? riskMap.low_mid ?? 0;
-  const riskOk = riskMap.low ?? riskMap['低'] ?? 0;
+  const high = riskMap['高'] ?? riskMap.high ?? 0;
+  const mid = riskMap['中'] ?? riskMap.mid ?? 0;
+  const low = riskMap['低'] ?? riskMap.low ?? 0;
+  const items = s.items || [];
+  const types = s.type_rows || [];
+  const ranking = s.ranking || [];
+  const answerPoints = s.answer_points || 0;
+  const reqCount = s.requirement_count || 0;
 
-  let stats = '<div class="stats">' +
-    '<div class="stat-card total"><div class="n">' + total + '</div><div class="l">班级稿件总数</div></div>' +
-    '<div class="stat-card loss"><div class="n">' + riskLoss + '</div><div class="l">高风险（硬性缺失）</div></div>' +
-    '<div class="stat-card warn"><div class="n">' + riskWarn + '</div><div class="l">中风险（部分满足）</div></div>' +
-    '<div class="stat-card ok"><div class="n">' + riskOk + '</div><div class="l">低风险（基本符合）</div></div>' +
+  let html = '';
+
+  html += '<div class="stats">' +
+    '<div class="stat-card total"><div class="n">' + total + '</div><div class="l">参与检查稿件</div></div>' +
+    '<div class="stat-card ' + (avg >= 80 ? 'ok' : avg >= 60 ? 'warn' : 'loss') + '"><div class="n">' + avg + '%</div><div class="l">平均达标率</div></div>' +
+    '<div class="stat-card loss"><div class="n">' + high + '</div><div class="l">高风险（硬性缺失）</div></div>' +
+    '<div class="stat-card ok"><div class="n">' + reqCount + '</div><div class="l">要求条目' + (answerPoints ? '（含答案要点 ' + answerPoints + ' 条）' : '') + '</div></div>' +
   '</div>';
 
-  let sub = '<div style="color:var(--dim);font-size:12px;margin-top:-6px;margin-bottom:14px">' +
-    '要求 ' + (s.requirement_count || 0) + ' 条 · 平均达标率 ' + avg + '%' +
-    (failed ? ' · ' + failed + ' 份解析失败' : '') + '</div>';
+  html += '<div class="res-grid">';
 
-  box.innerHTML = stats + sub + '<div class="report">' + j.report_html + '</div>';
+  // 左：错误排名
+  html += '<div class="card"><h3>错误排名 · 按「缺失 + 部分达标」人数</h3>';
+  if (!items.length){
+    html += '<div class="sec-note">没有可统计的条目</div>';
+  } else {
+    html += '<div class="bars">';
+    items.slice(0, 8).forEach((it, i) => {
+      const rate = it.error_rate || 0;
+      const cls = (it.missing_rate || 0) >= 50 ? '' : (rate >= 30 ? 'warn' : 'ok');
+      html += '<div class="bar-row">' +
+        '<div class="bar-label" title="' + escHtml(it.desc) + '">' + (i + 1) + '. ' + escHtml(it.desc) +
+          '<span class="tag">' + escHtml(TYPE_LABEL[it.type] || it.type) + '</span></div>' +
+        '<div class="bar-track"><div class="bar-fill ' + cls + '" style="width:' + rate + '%"></div></div>' +
+        '<div class="bar-val">' + rate + '%</div>' +
+      '</div>';
+      html += '<div class="advice-line">缺 ' + (it.missing || 0) + '/' + total + '，部分 ' + (it.partial || 0) + '/' + total +
+        ' · ' + escHtml(it.advice || '') + '</div>';
+    });
+    html += '</div>';
+  }
+  html += '</div>';
+
+  // 右：按类型 + 学生排名
+  html += '<div class="card"><h3>按类型看薄弱环节</h3>';
+  types.forEach(t => {
+    const v = t.avg_error_rate || 0;
+    html += '<div class="type-row">' +
+      '<div>' + escHtml(TYPE_LABEL[t.type] || t.type) + ' <span style="color:var(--dim2)">(' + t.count + ')</span></div>' +
+      '<div class="bar-track"><div class="bar-fill ' + (v >= 60 ? '' : v >= 30 ? 'warn' : 'ok') + '" style="width:' + v + '%"></div></div>' +
+      '<div class="bar-val">' + v + '%</div>' +
+    '</div>';
+  });
+  if (!types.length) html += '<div class="sec-note">—</div>';
+
+  html += '<h3 style="margin-top:20px">学生排名（达标率）</h3>';
+  ranking.slice(0, 10).forEach(st => {
+    html += '<div class="rank-row ' + (st.rank === 1 ? 'top1' : '') + '">' +
+      '<div class="rank-no">' + st.rank + '</div>' +
+      '<div class="rank-name" title="' + escHtml(st.name) + '">' + escHtml(st.name) + '</div>' +
+      '<div class="bar-track"><div class="bar-fill ' + ((st.pass_rate || 0) >= 80 ? 'ok' : (st.pass_rate || 0) >= 50 ? 'warn' : '') + '" style="width:' + (st.pass_rate || 0) + '%"></div></div>' +
+      '<div>' + riskBadge(st.risk) + '</div>' +
+    '</div>';
+  });
+  if (!ranking.length) html += '<div class="sec-note">—</div>';
+  html += '</div></div>';
+
+  // 教学建议
+  const weak = items.filter(it => (it.error_rate || 0) > 0).slice(0, 6);
+  html += '<div class="card" style="margin-top:14px"><h3>教学建议（规则生成，可逐条核对）</h3>';
+  if (weak.length){
+    html += '<div class="advice-cards">';
+    weak.forEach(it => {
+      html += '<div class="advice-card"><div class="ico">!</div><div><b>' + escHtml(it.desc) + '</b>' +
+        '<br>错误率 ' + it.error_rate + '%（缺 ' + (it.missing || 0) + '/' + total + '） · ' + escHtml(it.advice || '') + '</div></div>';
+    });
+    html += '</div>';
+  } else {
+    html += '<div class="sec-note">所有条目均达标。</div>';
+  }
+  if (failed) html += '<div class="sec-note" style="margin-top:12px">有 ' + failed + ' 份解析失败，未计入统计。</div>';
+  html += '</div>';
+
+  // 完整 Markdown 报告
+  html += '<details class="fullreport"><summary>查看完整报告（Markdown 渲染版）</summary>' +
+    '<div class="report">' + (j.report_html || '') + '</div></details>';
+
+  box.innerHTML = html;
 }
 
 /* ===== 空白状态提示 ===== */
