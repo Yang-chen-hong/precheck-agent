@@ -1,8 +1,8 @@
 {
   "students": 7,
   "failed": 0,
-  "requirement_count": 16,
-  "avg_pass_rate": 50.0,
+  "requirement_count": 19,
+  "avg_pass_rate": 51.9,
   "risk_counts": {
     "中": 1,
     "高": 6
@@ -13,223 +13,442 @@
       "desc": "报告正文不少于 1500 字",
       "mandatory": true,
       "weight": 4,
+      "type": "quantity",
       "missing": 4,
       "partial": 3,
-      "missing_rate": 57.1
-    },
-    {
-      "id": "R10",
-      "desc": "数据库设计部分列出主要表结构",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 1,
-      "partial": 6,
-      "missing_rate": 14.3
-    },
-    {
-      "id": "R11",
-      "desc": "系统实现部分说明发布、查询、下单三类关键功能的实现思路",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 0,
-      "partial": 7,
-      "missing_rate": 0.0
-    },
-    {
-      "id": "R15",
-      "desc": "参考文献不少于 3 篇",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 2,
-      "partial": 5,
-      "missing_rate": 28.6
-    },
-    {
-      "id": "R16",
-      "desc": "正文中要有引用标注（如 [1]）",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 2,
-      "partial": 5,
-      "missing_rate": 28.6
-    },
-    {
-      "id": "R9",
-      "desc": "数据库设计部分给出 E-R 图",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 0,
-      "partial": 6,
-      "missing_rate": 0.0
-    },
-    {
-      "id": "R12",
-      "desc": "测试与结果分析部分给出测试用例",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 2,
-      "partial": 2,
-      "missing_rate": 28.6
+      "missing_rate": 57.1,
+      "partial_rate": 42.9,
+      "error_rate": 100.0,
+      "advice": "多数人没写 → 下次课上统一讲，或给模板"
     },
     {
       "id": "R13",
-      "desc": "测试与结果分析部分给出预期结果",
+      "desc": "正文中要有引用标注（如 [1]）",
       "mandatory": true,
       "weight": 4,
-      "missing": 2,
-      "partial": 1,
-      "missing_rate": 28.6
+      "type": "cite",
+      "missing": 3,
+      "partial": 4,
+      "missing_rate": 42.9,
+      "partial_rate": 57.1,
+      "error_rate": 100.0,
+      "advice": "多数人写了但不完整 → 给一条合格样例/评分细则"
     },
     {
-      "id": "R6",
+      "id": "R12",
+      "desc": "参考文献不少于 3 篇",
+      "mandatory": true,
+      "weight": 4,
+      "type": "cite",
+      "missing": 2,
+      "partial": 5,
+      "missing_rate": 28.6,
+      "partial_rate": 71.4,
+      "error_rate": 100.0,
+      "advice": "多数人写了但不完整 → 给一条合格样例/评分细则"
+    },
+    {
+      "id": "R7",
+      "desc": "数据库设计一节须列出主要表结构",
+      "mandatory": true,
+      "weight": 4,
+      "type": "content",
+      "missing": 1,
+      "partial": 6,
+      "missing_rate": 14.3,
+      "partial_rate": 85.7,
+      "error_rate": 100.0,
+      "advice": "多数人写了但不完整 → 给一条合格样例/评分细则"
+    },
+    {
+      "id": "R9",
+      "desc": "系统实现一节须说明发布、查询、下单三类关键功能的实现思路",
+      "mandatory": true,
+      "weight": 4,
+      "type": "content",
+      "missing": 1,
+      "partial": 6,
+      "missing_rate": 14.3,
+      "partial_rate": 85.7,
+      "error_rate": 100.0,
+      "advice": "多数人写了但不完整 → 给一条合格样例/评分细则"
+    },
+    {
+      "id": "K4",
+      "desc": "数据库设计应列出用户、商品、订单、评价等主要表结构",
+      "mandatory": true,
+      "weight": 5,
+      "type": "content",
+      "missing": 0,
+      "partial": 7,
+      "missing_rate": 0.0,
+      "partial_rate": 100.0,
+      "error_rate": 100.0,
+      "advice": "多数人写了但不完整 → 给一条合格样例/评分细则"
+    },
+    {
+      "id": "K5",
+      "desc": "系统实现应说明发布、查询、下单三类关键功能的实现思路",
+      "mandatory": true,
+      "weight": 5,
+      "type": "content",
+      "missing": 0,
+      "partial": 7,
+      "missing_rate": 0.0,
+      "partial_rate": 100.0,
+      "error_rate": 100.0,
+      "advice": "多数人写了但不完整 → 给一条合格样例/评分细则"
+    },
+    {
+      "id": "R11",
+      "desc": "测试与结果分析一节须给出测试用例、预期结果与实际结果",
+      "mandatory": true,
+      "weight": 4,
+      "type": "content",
+      "missing": 2,
+      "partial": 1,
+      "missing_rate": 28.6,
+      "partial_rate": 14.3,
+      "error_rate": 42.9,
+      "advice": "部分学生有问题 → 针对这几个人单独反馈"
+    },
+    {
+      "id": "R10",
       "desc": "报告须包含「测试与结果分析」一节",
       "mandatory": true,
       "weight": 5,
+      "type": "content",
       "missing": 2,
       "partial": 0,
-      "missing_rate": 28.6
+      "missing_rate": 28.6,
+      "partial_rate": 0.0,
+      "error_rate": 28.6,
+      "advice": "少数学生 → 个别提醒即可"
+    },
+    {
+      "id": "K6",
+      "desc": "测试与结果分析应给出测试用例、预期结果与实际结果",
+      "mandatory": true,
+      "weight": 5,
+      "type": "content",
+      "missing": 2,
+      "partial": 0,
+      "missing_rate": 28.6,
+      "partial_rate": 0.0,
+      "error_rate": 28.6,
+      "advice": "少数学生 → 个别提醒即可"
     },
     {
       "id": "R1",
       "desc": "报告文件命名为「学号_姓名_课设报告」",
       "mandatory": true,
       "weight": 4,
+      "type": "format",
       "missing": 2,
       "partial": 0,
-      "missing_rate": 28.6
+      "missing_rate": 28.6,
+      "partial_rate": 0.0,
+      "error_rate": 28.6,
+      "advice": "少数学生 → 个别提醒即可"
     },
     {
-      "id": "R14",
-      "desc": "测试与结果分析部分给出实际结果",
-      "mandatory": true,
-      "weight": 4,
-      "missing": 2,
-      "partial": 0,
-      "missing_rate": 28.6
-    },
-    {
-      "id": "R4",
-      "desc": "报告须包含「数据库设计」一节",
+      "id": "K3",
+      "desc": "数据库设计应给出 E-R 图",
       "mandatory": true,
       "weight": 5,
-      "missing": 1,
-      "partial": 0,
-      "missing_rate": 14.3
+      "type": "content",
+      "missing": 0,
+      "partial": 2,
+      "missing_rate": 0.0,
+      "partial_rate": 28.6,
+      "error_rate": 28.6,
+      "advice": "少数学生 → 个别提醒即可"
+    },
+    {
+      "id": "R6",
+      "desc": "数据库设计一节须给出 E-R 图",
+      "mandatory": true,
+      "weight": 4,
+      "type": "content",
+      "missing": 0,
+      "partial": 2,
+      "missing_rate": 0.0,
+      "partial_rate": 28.6,
+      "error_rate": 28.6,
+      "advice": "少数学生 → 个别提醒即可"
     },
     {
       "id": "R5",
+      "desc": "报告须包含「数据库设计」一节",
+      "mandatory": true,
+      "weight": 5,
+      "type": "content",
+      "missing": 1,
+      "partial": 0,
+      "missing_rate": 14.3,
+      "partial_rate": 0.0,
+      "error_rate": 14.3,
+      "advice": "少数学生 → 个别提醒即可"
+    },
+    {
+      "id": "R8",
       "desc": "报告须包含「系统实现」一节",
       "mandatory": true,
       "weight": 5,
+      "type": "content",
       "missing": 1,
       "partial": 0,
-      "missing_rate": 14.3
+      "missing_rate": 14.3,
+      "partial_rate": 0.0,
+      "error_rate": 14.3,
+      "advice": "少数学生 → 个别提醒即可"
     },
     {
       "id": "R3",
       "desc": "报告须包含「需求分析」一节",
       "mandatory": true,
       "weight": 5,
+      "type": "content",
       "missing": 0,
       "partial": 0,
-      "missing_rate": 0.0
+      "missing_rate": 0.0,
+      "partial_rate": 0.0,
+      "error_rate": 0.0,
+      "advice": "全班都做到了"
     },
     {
-      "id": "R7",
-      "desc": "需求分析部分说明系统的功能需求",
+      "id": "K1",
+      "desc": "需求分析应说明系统的功能需求（发布、查询、下单、订单查看、评价）",
       "mandatory": true,
-      "weight": 4,
+      "weight": 5,
+      "type": "content",
       "missing": 0,
       "partial": 0,
-      "missing_rate": 0.0
+      "missing_rate": 0.0,
+      "partial_rate": 0.0,
+      "error_rate": 0.0,
+      "advice": "全班都做到了"
     },
     {
-      "id": "R8",
-      "desc": "需求分析部分说明系统的非功能需求",
+      "id": "K2",
+      "desc": "需求分析应说明系统的非功能需求（并发、备份、密码存储）",
       "mandatory": true,
-      "weight": 4,
+      "weight": 5,
+      "type": "content",
       "missing": 0,
       "partial": 0,
-      "missing_rate": 0.0
+      "missing_rate": 0.0,
+      "partial_rate": 0.0,
+      "error_rate": 0.0,
+      "advice": "全班都做到了"
+    },
+    {
+      "id": "R4",
+      "desc": "需求分析一节须说明系统的功能需求与非功能需求",
+      "mandatory": true,
+      "weight": 4,
+      "type": "content",
+      "missing": 0,
+      "partial": 0,
+      "missing_rate": 0.0,
+      "partial_rate": 0.0,
+      "error_rate": 0.0,
+      "advice": "全班都做到了"
+    }
+  ],
+  "type_rows": [
+    {
+      "type": "quantity",
+      "count": 1,
+      "avg_error_rate": 100.0
+    },
+    {
+      "type": "cite",
+      "count": 2,
+      "avg_error_rate": 100.0
+    },
+    {
+      "type": "content",
+      "count": 15,
+      "avg_error_rate": 39.1
+    },
+    {
+      "type": "format",
+      "count": 1,
+      "avg_error_rate": 28.6
     }
   ],
   "rows": [
     {
       "name": "202530224001_张伟_数据库课设报告.md",
-      "pass_rate": 56.2,
+      "pass_rate": 57.9,
       "missing": 0,
       "hard_missing": 0,
       "risk": "中",
       "top_issues": [
-        "报告正文不少于 1500 字",
-        "数据库设计部分给出 E-R 图"
-      ]
+        "数据库设计应列出用户、商品、订单、评价等主要表结构",
+        "系统实现应说明发布、查询、下单三类关键功能的实现思路"
+      ],
+      "rank": 2
     },
     {
       "name": "202530224002_李娜_数据库课设报告.md",
-      "pass_rate": 37.5,
-      "missing": 5,
-      "hard_missing": 5,
+      "pass_rate": 42.1,
+      "missing": 4,
+      "hard_missing": 4,
       "risk": "高",
       "top_issues": [
         "报告须包含「测试与结果分析」一节",
-        "报告正文不少于 1500 字"
-      ]
+        "测试与结果分析应给出测试用例、预期结果与实际结果"
+      ],
+      "rank": 7
     },
     {
       "name": "202530224003_王强_数据库课设报告.md",
-      "pass_rate": 62.5,
+      "pass_rate": 63.2,
+      "missing": 3,
+      "hard_missing": 3,
+      "risk": "高",
+      "top_issues": [
+        "报告正文不少于 1500 字",
+        "参考文献不少于 3 篇"
+      ],
+      "rank": 1
+    },
+    {
+      "name": "202530224004_陈静_数据库课设报告.md",
+      "pass_rate": 47.4,
       "missing": 2,
       "hard_missing": 2,
       "risk": "高",
       "top_issues": [
-        "参考文献不少于 3 篇",
-        "正文中要有引用标注（如 [1]）"
-      ]
-    },
-    {
-      "name": "202530224004_陈静_数据库课设报告.md",
-      "pass_rate": 50.0,
-      "missing": 3,
-      "hard_missing": 3,
-      "risk": "高",
-      "top_issues": [
         "报告须包含「数据库设计」一节",
-        "报告正文不少于 1500 字"
-      ]
+        "数据库设计一节须列出主要表结构"
+      ],
+      "rank": 5
     },
     {
       "name": "202530224006_赵磊_数据库课设报告.md",
-      "pass_rate": 43.8,
-      "missing": 7,
-      "hard_missing": 7,
+      "pass_rate": 47.4,
+      "missing": 6,
+      "hard_missing": 6,
       "risk": "高",
       "top_issues": [
         "报告须包含「测试与结果分析」一节",
-        "报告正文不少于 1500 字"
-      ]
+        "测试与结果分析应给出测试用例、预期结果与实际结果"
+      ],
+      "rank": 6
     },
     {
       "name": "数据库课设报告_刘洋.md",
-      "pass_rate": 56.2,
-      "missing": 1,
-      "hard_missing": 1,
+      "pass_rate": 52.6,
+      "missing": 2,
+      "hard_missing": 2,
       "risk": "高",
       "top_issues": [
         "报告文件命名为「学号_姓名_课设报告」",
         "报告正文不少于 1500 字"
-      ]
+      ],
+      "rank": 3
     },
     {
       "name": "课设报告_孙雷.md",
-      "pass_rate": 43.8,
-      "missing": 3,
-      "hard_missing": 3,
+      "pass_rate": 52.6,
+      "missing": 4,
+      "hard_missing": 4,
       "risk": "高",
       "top_issues": [
         "报告须包含「系统实现」一节",
         "报告文件命名为「学号_姓名_课设报告」"
-      ]
+      ],
+      "rank": 4
     }
-  ]
+  ],
+  "ranking": [
+    {
+      "name": "202530224003_王强_数据库课设报告.md",
+      "pass_rate": 63.2,
+      "missing": 3,
+      "hard_missing": 3,
+      "risk": "高",
+      "top_issues": [
+        "报告正文不少于 1500 字",
+        "参考文献不少于 3 篇"
+      ],
+      "rank": 1
+    },
+    {
+      "name": "202530224001_张伟_数据库课设报告.md",
+      "pass_rate": 57.9,
+      "missing": 0,
+      "hard_missing": 0,
+      "risk": "中",
+      "top_issues": [
+        "数据库设计应列出用户、商品、订单、评价等主要表结构",
+        "系统实现应说明发布、查询、下单三类关键功能的实现思路"
+      ],
+      "rank": 2
+    },
+    {
+      "name": "数据库课设报告_刘洋.md",
+      "pass_rate": 52.6,
+      "missing": 2,
+      "hard_missing": 2,
+      "risk": "高",
+      "top_issues": [
+        "报告文件命名为「学号_姓名_课设报告」",
+        "报告正文不少于 1500 字"
+      ],
+      "rank": 3
+    },
+    {
+      "name": "课设报告_孙雷.md",
+      "pass_rate": 52.6,
+      "missing": 4,
+      "hard_missing": 4,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「系统实现」一节",
+        "报告文件命名为「学号_姓名_课设报告」"
+      ],
+      "rank": 4
+    },
+    {
+      "name": "202530224004_陈静_数据库课设报告.md",
+      "pass_rate": 47.4,
+      "missing": 2,
+      "hard_missing": 2,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「数据库设计」一节",
+        "数据库设计一节须列出主要表结构"
+      ],
+      "rank": 5
+    },
+    {
+      "name": "202530224006_赵磊_数据库课设报告.md",
+      "pass_rate": 47.4,
+      "missing": 6,
+      "hard_missing": 6,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「测试与结果分析」一节",
+        "测试与结果分析应给出测试用例、预期结果与实际结果"
+      ],
+      "rank": 6
+    },
+    {
+      "name": "202530224002_李娜_数据库课设报告.md",
+      "pass_rate": 42.1,
+      "missing": 4,
+      "hard_missing": 4,
+      "risk": "高",
+      "top_issues": [
+        "报告须包含「测试与结果分析」一节",
+        "测试与结果分析应给出测试用例、预期结果与实际结果"
+      ],
+      "rank": 7
+    }
+  ],
+  "answer_points": 6
 }
