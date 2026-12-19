@@ -150,3 +150,37 @@ DeepTutor（fork）              ← 开源基座：同一套能力以扩展形�
 **为什么基座一定是独立仓库**：DeepTutor 是别人的 Apache-2.0 项目，GitHub 的 fork 机制天然产生一个独立仓库；
 把 9 万个文件的上游代码并进来既没必要，也会丢掉 fork 关系与许可证归属。所以用「主仓库 + fork」两个仓库，
 作业检查的**交付物（文档 / 评测 / 截图）全部并入本仓库**，不再单独占一个仓库。
+
+---
+
+## 部署到 Render（公网演示）
+
+仓库自带 `render.yaml`，在 Render 里 **New → Blueprint** 选这个仓库即可一键创建：
+
+| 配置项 | 值 |
+|---|---|
+| Runtime | Python 3.12 |
+| Build Command | `pip install -r requirements.txt && pip install -e .` |
+| Start Command | `uvicorn precheck.api:app --host 0.0.0.0 --port $PORT` |
+| Health Check | `/healthz` |
+| Plan | Free |
+
+创建时需要填一个环境变量：`DEEPSEEK_API_KEY`（DeepSeek 的 API Key，不写进仓库）。
+其余（`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`PRECHECK_SEED_DEMO`）已在 `render.yaml` 里给好默认值。
+
+部署后的入口：
+
+| 路径 | 说明 |
+|---|---|
+| `/` | 登录页（可选「我是学生 / 我是老师」） |
+| `/teacher` | 教师端：项目化管理（项目 → 检查 / 分析） |
+| `/assignment` | 「要求 + 稿件」单份演示 |
+
+**免费实例的限制**（部署前先知道）：
+
+- 闲置约 15 分钟后休眠，第一次访问要等约 1 分钟冷启动
+- 实例磁盘是临时的：`users/`、`teacher_data/`、`reports/` 重启后不保留
+  （需要持久化就升级付费实例并挂 Disk，或把数据放外部存储）
+- 首次启动会建演示账号 `potato / 123456`（设 `PRECHECK_SEED_DEMO=0` 可关闭）
+
+安全提醒：公网演示不要传真实学生的作业与个人信息；API Key 只在 Render 控制台里填，别写进代码。

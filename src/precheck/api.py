@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import tempfile
@@ -57,6 +58,29 @@ def _hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
 
 def _user_path(name: str) -> Path:
     return USER_DIR / f"{_safe_name(name)}.json"
+
+
+def _seed_demo_user() -> None:
+    """首次启动（users/ 为空）时创建一个演示账号 potato / 123456，方便公网演示。
+
+    设环境变量 PRECHECK_SEED_DEMO=0 可关闭。已有任何账号时不创建。
+    """
+    if os.environ.get("PRECHECK_SEED_DEMO", "1") != "1":
+        return
+    try:
+        USER_DIR.mkdir(exist_ok=True)
+        if any(USER_DIR.glob("*.json")):
+            return
+        salt, digest = _hash_password("123456")
+        _user_path("potato").write_text(
+            json.dumps({"username": "potato", "salt": salt, "hash": digest}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+
+
+_seed_demo_user()
 
 
 def _issue_token(name: str) -> str:
