@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: precheck-agent
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && pip install -e .
+    startCommand: uvicorn precheck.api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      # 密钥不写进仓库：Blueprint 创建时在 Render 控制台填入
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: DEEPSEEK_BASE_URL
+        value: https://api.deepseek.com/v1
+      - key: DEEPSEEK_MODEL
+        value: deepseek-chat
+      # 首次启动时建一个演示账号 potato / 123456（公网演示用；设 0 关闭）
+      - key: PRECHECK_SEED_DEMO
+        value: "1"
