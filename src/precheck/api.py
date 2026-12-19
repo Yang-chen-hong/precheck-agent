@@ -125,7 +125,20 @@ def _load_session(user: str, sid: str) -> dict | None:
 
 @app.get("/healthz")
 def healthz() -> dict:
-    return {"status": "ok", "version": __version__}
+    """健康检查；顺便告诉运维「模型有没有配好」（不泄露 key 本身）。"""
+    llm = {}
+    try:
+        from .assignment.llm import _override
+
+        llm = _override()
+    except Exception:  # noqa: BLE001
+        pass
+    return {
+        "status": "ok",
+        "version": __version__,
+        "llm_configured": bool(llm),
+        "model": llm.get("model", ""),
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
