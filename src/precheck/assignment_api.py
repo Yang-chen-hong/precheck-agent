@@ -23,6 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from .assignment import DocumentParseError, parse_document, run_check
 from .assignment.batch import check_batch, render_class_report, summarize
+from . import teacher_store
 from .assignment.learning_loop import run_learning_loop
 from .assignment.reminders import parse_deadline
 
@@ -579,14 +580,123 @@ def teacher_page() -> str:
     return TEACHER_PAGE
 
 
+
+
+# ---------- 教师端：项目化管理（要求 + 检查历史） ----------
+
+
+@router.get("/api/teacher/projects")
+def api_teacher_projects():
+    return {"ok": True, "projects": teacher_store.list_projects()}
+
+
+@router.post("/api/teacher/projects")
+async def api_teacher_project_create(
+    name: str = Form(""),
+    requirement_text: str = Form(""),
+    answer_key: str = Form(""),
+):
+    if not requirement_text.strip():
+        return JSONResponse({"ok": False, "error": "请填写老师的要求"}, status_code=400)
+    project = teacher_store.create_project(name, requirement_text, answer_key)
+    return {"ok": True, "project": teacher_store._brief(project)}
+
+
+@router.post("/api/teacher/projects/{pid}")
+async def api_teacher_project_update(
+    pid: str,
+    name: str = Form(""),
+    requirement_text: str = Form(""),
+    answer_key: str = Form(""),
+):
+    if teacher_store.get_project(pid) is None:
+        return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
+    fields: dict = {"answer_key": answer_key}
+    if name.strip():
+        fields["name"] = name
+    if requirement_text.strip():
+        fields["requirement_text"] = requirement_text
+    project = teacher_store.update_project(pid, **fields)
+    return {"ok": True, "project": teacher_store._brief(project)}
+
+
+@router.delete("/api/teacher/projects/{pid}")
+def api_teacher_project_delete(pid: str):
+    if not teacher_store.delete_project(pid):
+        return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
+    return {"ok": True}
+
+
+@router.get("/api/teacher/projects/{pid}")
+def api_teacher_project_get(pid: str):
+    project = teacher_store.get_project(pid)
+    if project is None:
+        return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
+    return {"ok": True, "project": project}
+
+
+@router.post("/api/teacher/projects/{pid}/batch")
+async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = File(...)):
+    """在某个项目下跑一次班级检查，结果记入项目历史。"""
+    project = teacher_store.get_project(pid)
+    if project is None:
+        return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
+    if not submissions:
+        return JSONResponse({"ok": False, "error": "请至少上传一份稿件"}, status_code=400)
+    if len(submissions) > 60:
+        return JSONResponse({"ok": False, "error": "一次最多 60 份稿件"}, status_code=400)
+
+    failures: list[dict[str, str]] = []
+    pairs: list[tuple[str, str]] = []
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            for index, upload in enumerate(submissions):
+                name = upload.filename or f"submission_{index + 1}"
+                try:
+                    pairs.append((name, _save_and_parse(upload, tmp, f"sub{index}")))
+                except DocumentParseError as exc:
+                    failures.append({"name": name, "error": str(exc)})
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"读取文件失败：{exc}"}, status_code=500)
+
+    if not pairs:
+        return JSONResponse(
+            {"ok": False, "error": "没有可解析的稿件", "failures": failures}, status_code=400
+        )
+
+    try:
+        rubric, results, dropped = await check_batch(
+            project.get("requirement_text", ""),
+            pairs,
+            answer_key_text=project.get("answer_key", ""),
+        )
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return JSONResponse({"ok": False, "error": f"批量检查失败：{exc}"}, status_code=500)
+
+    summary = summarize(rubric, results)
+    summary["failed"] = summary.get("failed", 0) + len(failures)
+    report_md = render_class_report(summary)
+    report_html = _render_markdown(report_md)
+    teacher_store.save_run(pid, summary, report_md, report_html)
+    return {
+        "ok": True,
+        "summary": summary,
+        "report": report_md,
+        "report_html": report_html,
+        "failures": failures,
+        "dropped_items": dropped,
+    }
+
+
 TEACHER_PAGE = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>教师端 · 班级批量检查</title>
+<title>教师端 · 作业检查管理</title>
 <style>
-/* ===== 设计令牌（与学生工作台统一） ===== */
 :root{
   --bg:#0A0B0E; --bg2:#0D0F13; --panel:#12151A; --panel2:#171B21;
   --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.14);
@@ -595,7 +705,7 @@ TEACHER_PAGE = r"""<!doctype html>
   --amber:#E2B44B; --red:#F0645F; --green:#4FC79B; --blue:#6FB6DF;
   --top-bg:rgba(10,11,14,.82); --code-bg:#08090C; --code-fg:#C6D0DC;
   --shadow:0 20px 48px rgba(0,0,0,.55);
-  --rail:76px; --content:1080px;
+  --rail:64px; --side:250px;
 }
 html[data-theme="light"]{
   --bg:#F7F7F4; --bg2:#FCFCFA; --panel:#FFFFFF; --panel2:#F2F2EE;
@@ -606,213 +716,105 @@ html[data-theme="light"]{
   --top-bg:rgba(252,252,250,.86); --code-bg:#F3F3EF; --code-fg:#2B323A;
   --shadow:0 18px 44px rgba(30,35,45,.12);
 }
-
 *{box-sizing:border-box}
 html,body{height:100%}
-body{
-  margin:0;color:var(--fg);background:var(--bg);
+body{margin:0;color:var(--fg);background:var(--bg);
   background-image:radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%);
-  font:14px/1.62 "Inter","Segoe UI Variable Text","Segoe UI",system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
-  -webkit-font-smoothing:antialiased;
-}
-:root[data-theme="light"] body{
-  background-image:radial-gradient(900px 500px at 50% -20%, var(--accent-bg), transparent 65%);
-}
-:focus-visible{outline:2px solid var(--accent-line);outline-offset:2px;border-radius:6px}
+  font:14px/1.62 "Segoe UI Variable Text","Segoe UI",system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
 body.over{outline:2px dashed var(--accent);outline-offset:-8px}
-
-/* ===== 侧栏：图标条 ===== */
 .shell{display:flex;height:100%;min-width:0}
-.rail{
-  width:var(--rail);flex:none;display:flex;flex-direction:column;align-items:center;
-  padding:14px 0 12px;border-right:1px solid var(--line);background:var(--bg2);
-}
-.logo{
-  width:36px;height:36px;border-radius:11px;display:grid;place-items:center;flex:none;
-  background:var(--accent);color:#0A0B0E;font-weight:800;font-size:16px;letter-spacing:-.02em;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
-}
-.rail h1{font-size:10.5px;color:var(--dim);margin-top:10px;letter-spacing:.06em;
-  writing-mode:vertical-rl;text-orientation:upright;transform:rotate(180deg)}
+
+/* rail */
+.rail{width:var(--rail);flex:none;display:flex;flex-direction:column;align-items:center;padding:12px 0;
+  border-right:1px solid var(--line);background:var(--bg2)}
+.logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--accent);color:#0A0B0E;font-weight:800;font-size:15px}
+.rail h1{font-size:10.5px;color:var(--dim);margin-top:10px;letter-spacing:.06em;writing-mode:vertical-rl;text-orientation:upright;transform:rotate(180deg)}
 .rail-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center}
-.tbtn{
-  position:relative;width:32px;height:32px;flex:none;display:grid;place-items:center;
-  border:1px solid transparent;background:transparent;color:var(--dim);
-  border-radius:8px;cursor:pointer;transition:.15s;
-}
-.tbtn svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;
-  stroke-linecap:round;stroke-linejoin:round}
-.tbtn:hover{color:var(--fg);background:var(--panel);border-color:var(--line)}
-.back{
-  writing-mode:vertical-rl;text-orientation:upright;transform:rotate(180deg);
-  font-size:11px;color:var(--dim);text-decoration:none;border:1px solid var(--line);
-  border-radius:8px;padding:8px 4px;letter-spacing:.1em;transition:.15s
-}
+.tbtn{width:32px;height:32px;display:grid;place-items:center;border:0;background:transparent;color:var(--dim);border-radius:8px;cursor:pointer}
+.tbtn:hover{color:var(--fg);background:var(--panel)}
+.tbtn svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.back{writing-mode:vertical-rl;text-orientation:upright;transform:rotate(180deg);font-size:11px;color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:8px 4px;letter-spacing:.1em}
 .back:hover{color:var(--accent);border-color:var(--accent-line);background:var(--accent-bg)}
 
-/* ===== 主区 ===== */
+/* project sidebar */
+.side{width:var(--side);flex:none;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--bg2);min-height:0}
+.side-head{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 10px}
+.side-title{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2);font-weight:600}
+.newbtn{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--fg);font-size:17px;line-height:1;cursor:pointer}
+.newbtn:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-bg)}
+.projects{flex:1;overflow-y:auto;padding:0 8px 12px;display:flex;flex-direction:column;gap:4px}
+.pitem{position:relative;padding:9px 10px;border-radius:9px;cursor:pointer;border:1px solid transparent}
+.pitem:hover{background:var(--panel);border-color:var(--line)}
+.pitem.on{background:var(--panel);border-color:var(--accent-line);box-shadow:inset 0 0 0 1px var(--accent-bg)}
+.pitem .pn{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:18px}
+.pitem .pm{font-size:11px;color:var(--dim2);margin-top:2px}
+.pitem .pdel{position:absolute;right:6px;top:8px;width:20px;height:20px;border:0;background:transparent;color:var(--dim2);cursor:pointer;border-radius:6px;font-size:14px;line-height:1;opacity:0}
+.pitem:hover .pdel{opacity:1}
+.pitem .pdel:hover{color:var(--red);background:rgba(240,100,95,.12)}
+.pempty{color:var(--dim2);font-size:12px;padding:14px 10px;line-height:1.7}
+
+/* main */
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
-.top{
-  flex:none;height:56px;padding:0 22px 0 28px;display:flex;align-items:center;gap:10px;
-  border-bottom:1px solid var(--line);background:var(--top-bg);backdrop-filter:blur(10px);
-}
-.top h1{margin:0;font-size:13.5px;font-weight:600;letter-spacing:-.005em;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top{flex:none;height:54px;padding:0 22px 0 26px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);background:var(--top-bg);backdrop-filter:blur(10px)}
+.top h1{margin:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .top .spacer{flex:1}
-.top .who{color:var(--dim);font-size:12px;display:flex;align-items:center;gap:7px}
-.top .who::before{content:"";width:2px;height:14px;background:var(--line2);border-radius:2px}
+.top .who{color:var(--dim);font-size:12px}
+.vbody{flex:1;min-height:0;overflow-y:auto;padding:22px 28px 60px}
+.vbody > *{max-width:1120px;margin-left:auto;margin-right:auto}
 
-.vhead{width:100%;max-width:var(--content);margin:0 auto;padding:26px 30px 14px;flex:none}
-.vhead h2{margin:0;font-size:19px;font-weight:650;letter-spacing:-.02em}
-.vhead p{margin:6px 0 0;color:var(--dim);font-size:12.8px;line-height:1.65}
-.vbody{flex:1;min-height:0;overflow-y:auto;padding:0 30px 44px}
-.vbody > *{width:100%;max-width:var(--content);margin-left:auto;margin-right:auto}
-
-/* ===== 表单区 ===== */
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-@media(max-width:760px){.grid{grid-template-columns:1fr}}
+/* project view */
+.phead{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.phead h2{margin:0;font-size:20px;font-weight:650;letter-spacing:-.02em}
+.pmeta{color:var(--dim2);font-size:12px;margin-top:4px}
+.pactions{display:flex;gap:8px;flex:none}
+.btn{font-size:12.5px;padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--fg);cursor:pointer;font-family:inherit}
+.btn:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-bg)}
+.btn.danger:hover{border-color:rgba(240,100,95,.35);color:var(--red);background:rgba(240,100,95,.1)}
+.tabs{display:flex;gap:6px;margin:18px 0 14px;border-bottom:1px solid var(--line);padding-bottom:0}
+.tabs button{background:transparent;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:8px 14px;font-size:13.5px;cursor:pointer;font-family:inherit;margin-bottom:-1px}
+.tabs button:hover{color:var(--fg)}
+.tabs button.on{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
 
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
-.panel h3{margin:0 0 14px;font-size:13px;color:var(--dim2);font-weight:600;
-  letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
-.panel h3 svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;
-  stroke-linecap:round;stroke-linejoin:round}
-
-label.field{display:block;font-size:11.5px;color:var(--dim2);margin:12px 0 6px;
-  letter-spacing:.04em;text-transform:uppercase;font-weight:600}
-textarea,input[type=file]{
-  background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:9px;
-  padding:10px 12px;font:13.5px/1.7 inherit;width:100%;outline:none;transition:.15s;
-}
-textarea:focus,input[type=file]:focus{border-color:var(--accent-line);
-  box-shadow:0 0 0 3px var(--accent-bg)}
-textarea{min-height:110px;resize:vertical}
-
-.dropzone{
-  border:1.5px dashed var(--line2);border-radius:11px;padding:22px;text-align:center;
-  color:var(--dim);cursor:pointer;transition:.18s;background:var(--bg2);
-}
-.dropzone:hover,.dropzone.hot{border-color:var(--accent-line);background:var(--accent-bg);
-  color:var(--fg)}
-.dropzone .dico{width:36px;height:36px;margin:0 auto 8px;border-radius:9px;display:grid;
-  place-items:center;color:var(--accent);background:var(--accent-bg);border:1px solid var(--accent-line)}
-.dropzone .dico svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;
-  stroke-linecap:round;stroke-linejoin:round}
+.panel h3{margin:0 0 10px;font-size:12px;color:var(--dim2);font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+.reqtext{font-size:13px;line-height:1.8;color:var(--dim);white-space:pre-wrap;max-height:170px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--bg2)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.dropzone{border:1.5px dashed var(--line2);border-radius:11px;padding:22px;text-align:center;color:var(--dim);cursor:pointer;transition:.18s;background:var(--bg2)}
+.dropzone:hover,.dropzone.hot{border-color:var(--accent-line);background:var(--accent-bg);color:var(--fg)}
+.dropzone .dico{width:36px;height:36px;margin:0 auto 8px;border-radius:9px;display:grid;place-items:center;color:var(--accent);background:var(--accent-bg);border:1px solid var(--accent-line)}
+.dropzone .dico svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .dropzone .dt{font-size:12.5px;font-weight:600;color:var(--fg)}
 .dropzone .ds{font-size:11px;margin-top:4px;color:var(--dim2)}
-
-.file-list{margin-top:10px;display:flex;flex-direction:column;gap:4px;max-height:140px;
-  overflow-y:auto}
-.file-list::-webkit-scrollbar{width:8px}
-.file-list::-webkit-scrollbar-thumb{background:rgba(255,255,255,.09);border-radius:8px}
-.fitem{
-  display:flex;align-items:center;gap:8px;padding:5px 9px;border-radius:6px;
-  background:var(--panel2);border:1px solid var(--line);font-size:12px;
-}
+.file-list{margin-top:10px;display:flex;flex-direction:column;gap:4px;max-height:140px;overflow-y:auto}
+.fitem{display:flex;align-items:center;gap:8px;padding:5px 9px;border-radius:6px;background:var(--panel2);border:1px solid var(--line);font-size:12px}
 .fitem .fn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fitem .fs{color:var(--dim2);font-variant-numeric:tabular-nums;font-size:11px}
-.fitem .fx{background:transparent;border:0;color:var(--dim2);cursor:pointer;
-  font-size:14px;padding:2px 4px;line-height:1;border-radius:4px}
+.fitem .fs{color:var(--dim2);font-size:11px}
+.fitem .fx{background:transparent;border:0;color:var(--dim2);cursor:pointer;font-size:14px;padding:2px 4px;border-radius:4px}
 .fitem .fx:hover{color:var(--red);background:rgba(240,100,95,.12)}
-
-.sep{display:flex;align-items:center;gap:10px;margin:14px 0 2px}
-.sep::before,.sep::after{content:"";flex:1;height:1px;background:var(--line)}
-.sep span{font-size:11px;color:var(--dim2);letter-spacing:.04em}
-
 .hint{color:var(--dim2);font-size:11.5px;margin-top:10px;line-height:1.75}
-
-/* ===== 按钮 ===== */
-.go{
-  width:100%;margin-top:16px;background:var(--accent);color:#0A0B0E;
-  border:0;border-radius:10px;padding:12px 22px;font-size:14px;font-weight:650;
-  cursor:pointer;font-family:inherit;letter-spacing:.01em;transition:.15s;
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
-}
+.go{display:block;margin:16px auto 0;min-width:280px;background:var(--accent);color:#0A0B0E;border:0;border-radius:10px;padding:12px 40px;font-size:14px;font-weight:650;cursor:pointer;font-family:inherit}
 .go:hover:not(:disabled){filter:brightness(1.06)}
-.go:disabled{opacity:.5;cursor:default;filter:none}
-
-/* ===== 进度 ===== */
-.progress{margin-top:16px;padding:14px 18px;border-radius:10px;background:var(--panel);
-  border:1px solid var(--line);display:none}
+.go:disabled{opacity:.5;cursor:default}
+.progress{margin-top:14px;padding:12px 16px;border-radius:10px;background:var(--panel);border:1px solid var(--line);display:none}
 .progress.show{display:block}
-.progress-bar{height:4px;background:var(--panel2);border-radius:3px;overflow:hidden;
-  margin-top:10px}
-.progress-fill{height:100%;background:var(--accent);border-radius:3px;
-  width:0;transition:width .3s ease}
+.progress-bar{height:4px;background:var(--panel2);border-radius:3px;overflow:hidden;margin-top:8px}
+.progress-fill{height:100%;background:var(--accent);border-radius:3px;width:0;transition:width .3s ease}
 .progress-text{font-size:12px;color:var(--dim);margin-top:6px}
-.progress-text b{color:var(--fg)}
+.err{color:var(--red);font-size:12.5px;margin-top:10px;white-space:pre-wrap;padding:10px 14px;background:rgba(240,100,95,.08);border:1px solid rgba(240,100,95,.25);border-radius:10px}
+.err:empty{display:none}
 
-/* ===== 统计卡 ===== */
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+/* result components */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0}
 @media(max-width:760px){.stats{grid-template-columns:repeat(2,1fr)}}
-.stat-card{
-  padding:14px 16px;border-radius:12px;background:var(--panel);
-  border:1px solid var(--line);
-}
-.stat-card .n{font-size:26px;font-weight:700;line-height:1;letter-spacing:-.02em;
-  font-variant-numeric:tabular-nums}
+.stat-card{padding:14px 16px;border-radius:12px;background:var(--panel);border:1px solid var(--line)}
+.stat-card .n{font-size:26px;font-weight:700;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat-card .l{font-size:11.5px;color:var(--dim);margin-top:5px}
 .stat-card.loss .n{color:var(--red)}
 .stat-card.warn .n{color:var(--amber)}
 .stat-card.ok .n{color:var(--green)}
 .stat-card.total .n{color:var(--blue)}
-.stat-card .l{font-size:11.5px;color:var(--dim);margin-top:5px}
-
-/* ===== 报告 ===== */
-.report{
-  background:var(--panel);border:1px solid var(--line);border-radius:14px;
-  padding:28px 32px;margin-top:14px;overflow:auto;color:var(--fg);
-}
-.report table{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0}
-.report th,.report td{border:1px solid var(--line);padding:8px 10px;text-align:left;
-  vertical-align:top}
-.report th{background:var(--panel2);font-weight:600;font-size:12px;color:var(--dim);
-  letter-spacing:.03em;text-transform:uppercase}
-.report td{font-size:12.8px}
-.report h1{font-size:18px;color:var(--fg);margin:0 0 14px}
-.report h2{font-size:14px;margin-top:22px;border-bottom:1px solid var(--line);
-  padding-bottom:6px;color:var(--fg);letter-spacing:.01em}
-.report h3{font-size:13px;margin-top:16px;color:var(--dim);letter-spacing:.04em;
-  text-transform:uppercase}
-.report p,.report li{color:var(--dim);line-height:1.8}
-.report b{color:var(--fg)}
-.report code{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);
-  border-radius:4px;padding:1px 5px;font-size:11.5px;font-family:ui-monospace,Consolas,monospace}
-
-/* ===== Toast ===== */
-.toast{
-  position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);z-index:90;
-  background:var(--panel2);border:1px solid var(--line2);color:var(--fg);
-  padding:10px 16px;border-radius:10px;font-size:12.8px;opacity:0;pointer-events:none;
-  transition:.22s;box-shadow:var(--shadow);max-width:86vw;
-}
-.toast.on{opacity:1;transform:translate(-50%,0)}
-
-/* ===== 空状态 ===== */
-.empty{margin-top:14px;padding:40px 20px;text-align:center;border:1px dashed var(--line);
-  border-radius:14px;color:var(--dim2)}
-.empty .eico{width:42px;height:42px;margin:0 auto 12px;border-radius:11px;display:grid;
-  place-items:center;color:var(--accent);background:var(--accent-bg);border:1px solid var(--accent-line)}
-.empty .et{font-size:13px;color:var(--fg);font-weight:600}
-.empty .es{font-size:12px;margin-top:5px;color:var(--dim2)}
-
-/* ===== 错误 ===== */
-.err{color:var(--red);font-size:12.5px;margin-top:10px;white-space:pre-wrap;padding:10px 14px;
-  background:rgba(240,100,95,.08);border:1px solid rgba(240,100,95,.25);border-radius:10px}
-
-/* ===== 滚动条 ===== */
-.report::-webkit-scrollbar,.vbody::-webkit-scrollbar,.file-list::-webkit-scrollbar{
-  width:10px;height:10px}
-.report::-webkit-scrollbar-thumb,.vbody::-webkit-scrollbar-thumb{
-  background:rgba(255,255,255,.09);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
-html[data-theme="light"] .report::-webkit-scrollbar-thumb,
-html[data-theme="light"] .vbody::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16);background-clip:padding-box}
-
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-
-/* ===== v2 结果区与细节修正 ===== */
-.err:empty{display:none}
-.empty .eico svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.go{width:auto;min-width:280px;margin:18px auto 0;display:block;padding:12px 44px;border-radius:12px}
 .res-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:14px;margin-top:14px}
 @media(max-width:900px){.res-grid{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
@@ -839,21 +841,62 @@ html[data-theme="light"] .vbody::-webkit-scrollbar-thumb{background:rgba(20,25,3
 .badge.low{background:rgba(79,199,155,.12);color:var(--green);border:1px solid rgba(79,199,155,.3)}
 .advice-cards{display:flex;flex-direction:column;gap:10px;margin-top:4px}
 .advice-card{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);font-size:12.3px;line-height:1.62}
-.advice-card .ico{flex:none;width:20px;height:20px;border-radius:6px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;font-size:11px;font-weight:700;margin-top:1px}
+.advice-card .ico{flex:none;width:20px;height:20px;border-radius:6px;background:var(--accent-bg);color:var(--accent);display:grid;place-items:center;font-size:11px;font-weight:700}
 .fullreport{margin-top:14px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
-.fullreport summary{padding:12px 18px;cursor:pointer;font-size:12.5px;color:var(--dim);list-style:none;user-select:none}
+.fullreport summary{padding:12px 18px;cursor:pointer;font-size:12.5px;color:var(--dim);list-style:none}
 .fullreport summary::-webkit-details-marker{display:none}
 .fullreport summary::before{content:"▸ ";color:var(--accent)}
 .fullreport[open] summary::before{content:"▾ "}
 .fullreport[open] summary{border-bottom:1px solid var(--line)}
-.fullreport .report{border:0;border-radius:0 0 14px 14px;margin:0}
+.report{background:var(--panel);border:1px solid var(--line);border-radius:0 0 14px 14px;padding:20px 24px;overflow:auto}
+.report table{border-collapse:collapse;width:100%;font-size:13px;margin:12px 0}
+.report th,.report td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+.report th{background:var(--panel2);font-weight:600;font-size:12px;color:var(--dim)}
+.report h1{font-size:18px;margin:0 0 12px}
+.report h2{font-size:14px;margin-top:20px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.report p,.report li{color:var(--dim);line-height:1.8}
+.report b{color:var(--fg)}
+.report code{background:var(--code-bg);color:var(--code-fg);border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11.5px}
 .sec-note{color:var(--dim2);font-size:11.5px;margin:-8px 0 14px}
-</style></head><body>
+.empty{margin-top:20px;padding:48px 20px;text-align:center;border:1px dashed var(--line);border-radius:14px;color:var(--dim2)}
+.empty .eico{width:42px;height:42px;margin:0 auto 12px;border-radius:11px;display:grid;place-items:center;color:var(--accent);background:var(--accent-bg);border:1px solid var(--accent-line)}
+.empty .eico svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.empty .et{font-size:13px;color:var(--fg);font-weight:600}
+.empty .es{font-size:12px;margin-top:6px;color:var(--dim2);line-height:1.7}
+
+/* history table */
+.hist{margin-top:14px}
+.hist table{width:100%;border-collapse:collapse;font-size:12.5px}
+.hist th,.hist td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left}
+.hist th{color:var(--dim2);font-size:11px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.hist tr:last-child td{border-bottom:0}
+
+/* modal */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.5);backdrop-filter:blur(3px);display:none;place-items:center;z-index:50}
+.modal.on{display:grid}
+.mcard{width:min(620px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:var(--shadow)}
+.mcard h3{margin:0 0 4px;font-size:16px}
+.mcard p{margin:0 0 14px;color:var(--dim2);font-size:12px}
+.mcard label{display:block;font-size:11.5px;color:var(--dim2);margin:12px 0 6px;text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+.mcard input,.mcard textarea{width:100%;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:13.5px/1.7 inherit;outline:none}
+.mcard input:focus,.mcard textarea:focus{border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-bg)}
+.mcard textarea{min-height:110px;resize:vertical}
+.mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.mfoot .primary{background:var(--accent);color:#0A0B0E;border:0;border-radius:9px;padding:10px 22px;font-weight:650;cursor:pointer;font-size:13.5px}
+.mfoot .primary:disabled{opacity:.5}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,12px);z-index:90;background:var(--panel2);border:1px solid var(--line2);color:var(--fg);padding:10px 16px;border-radius:10px;font-size:12.8px;opacity:0;pointer-events:none;transition:.22s;box-shadow:var(--shadow)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:rgba(255,255,255,.09);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
+html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16);background-clip:padding-box}
+</style>
+</head>
+<body>
 
 <div class="shell">
   <aside class="rail">
     <div class="logo">师</div>
-    <h1>班级批量</h1>
+    <h1>作业检查管理</h1>
     <div class="rail-foot">
       <a class="back" href="/" onclick="localStorage.removeItem('pk_role');">← 学生工作台</a>
       <button class="tbtn" id="themeBtn" title="切换深色 / 浅色">
@@ -862,58 +905,107 @@ html[data-theme="light"] .vbody::-webkit-scrollbar-thumb{background:rgba(20,25,3
     </div>
   </aside>
 
+  <aside class="side">
+    <div class="side-head">
+      <span class="side-title">项目</span>
+      <button class="newbtn" id="newBtn" title="新建项目">＋</button>
+    </div>
+    <div class="projects" id="projects"></div>
+  </aside>
+
   <div class="main">
     <div class="top">
-      <h1>教师端 · 班级批量检查</h1>
+      <h1 id="topTitle">教师端 · 作业检查管理</h1>
       <div class="spacer"></div>
-      <span class="who">同一套判定，一次看全班</span>
-    </div>
-
-    <div class="vhead">
-      <h2>上传要求和全班稿件</h2>
-      <p>一份老师要求 + 多个学生稿件 → 班级共性缺失（要求只抽一次，条目编号全班可比）。并发 3，约 1–2 分钟处理 6 份。</p>
+      <span class="who">项目化管理 · 检查 / 分析</span>
     </div>
 
     <div class="vbody">
-      <div class="grid">
-        <!-- 左：要求 -->
-        <div class="panel">
-          <h3><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>老师的要求</h3>
-          <label class="field">文字描述</label>
-          <textarea id="reqText" placeholder="例：报告不少于 1500 字，须包含需求分析、数据库设计、系统实现、测试与结果分析四节，参考文献不少于 3 篇，文件名写成「学号_姓名_课设报告.docx」"></textarea>
-          <label class="field">或上传文件（二选一）</label>
-          <input type="file" id="reqFile" accept=".docx,.pdf,.md,.txt">
-          <div class="hint">二选一：粘贴文字 或 上传要求文档。两者都填时以文字为准。</div>
-          <label class="field">参考答案 / 要点（可选）</label>
-          <textarea id="keyText" placeholder="例：需求分析应包含功能需求与非功能需求；数据库设计要给出 E-R 图与主要表结构；系统实现要说明发布、查询、下单三类功能；测试要给出用例与预期结果。"></textarea>
-          <div class="hint">填了它，参考答案会被拆成 K1..Kn 条要点，一起判——正确性也有依据。</div>
-        </div>
+      <div id="noProject" class="empty">
+        <div class="eico"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></div>
+        <div class="et">还没有选中项目</div>
+        <div class="es">在左侧新建一个项目：一份老师要求 + 一个班稿件。<br>每次检查都会自动记在项目下，可回看历史与趋势。</div>
+        <button class="go" id="newBtn2" style="margin-top:18px">新建项目</button>
+      </div>
 
-        <!-- 右：稿件 -->
-        <div class="panel">
-          <h3><svg viewBox="0 0 24 24"><path d="M20 21H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5l2-2h9a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1Z"/></svg>全班稿件（可多选）</h3>
-          <div class="dropzone" id="subDrop">
-            <div class="dico"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 21h14"/></svg></div>
-            <div class="dt">拖文件到这里，或点击选择</div>
-            <div class="ds">docx / pdf / md / txt，一次最多 60 份</div>
+      <div id="projView" hidden>
+        <div class="phead">
+          <div>
+            <h2 id="pName"></h2>
+            <div class="pmeta" id="pMeta"></div>
           </div>
-          <input type="file" id="subs" accept=".docx,.pdf,.md,.txt" multiple>
-          <div class="file-list" id="subList"></div>
-          <div class="hint">每份稿件跑完整两段式判定；要求文档只抽取一次，全班复用同一份 rubric。</div>
+          <div class="pactions">
+            <button class="btn" id="editBtn">编辑要求</button>
+            <button class="btn danger" id="delBtn">删除项目</button>
+          </div>
+        </div>
+
+        <div class="tabs">
+          <button data-tab="check" class="on">检查</button>
+          <button data-tab="analyze">分析</button>
+        </div>
+
+        <div id="tabCheck">
+          <div class="panel">
+            <h3>老师的要求</h3>
+            <div class="reqtext" id="reqText"></div>
+            <h3 style="margin-top:14px">参考答案 / 要点（可选）</h3>
+            <div class="reqtext" id="keyText"></div>
+          </div>
+
+          <div class="grid">
+            <div class="panel">
+              <h3>全班稿件（可多选）</h3>
+              <div class="dropzone" id="subDrop">
+                <div class="dico"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 21h14"/></svg></div>
+                <div class="dt">拖文件到这里，或点击选择</div>
+                <div class="ds">docx / pdf / md / txt，一次最多 60 份</div>
+              </div>
+              <input type="file" id="subs" accept=".docx,.pdf,.md,.txt" multiple style="display:none">
+              <div class="file-list" id="subList"></div>
+            </div>
+            <div class="panel">
+              <h3>说明</h3>
+              <div class="hint" style="margin-top:0;line-height:1.9">
+                要求文档只抽一次 rubric，全班复用（条目编号一致，可横向统计）。<br>
+                每份稿件跑完整两段式判定：先定位证据、再只凭证据判定。<br>
+                填了参考答案时，会拆成 K1..Kn 条要点一起判——答得对不对有依据。<br>
+                一次 6 份约 1–2 分钟（并发 3）。
+              </div>
+            </div>
+          </div>
+
+          <button class="go" id="go">开始检查</button>
+          <div class="progress" id="progress">
+            <div><b id="progText">正在检查…</b></div>
+            <div class="progress-bar"><div class="progress-fill" id="progFill"></div></div>
+            <div class="progress-text" id="progHint">并发 3 份，要求抽取 1 次</div>
+          </div>
+          <div class="err" id="err"></div>
+          <div id="out"></div>
+        </div>
+
+        <div id="tabAnalyze" hidden>
+          <div id="anBody"></div>
         </div>
       </div>
+    </div>
+  </div>
+</div>
 
-      <button class="go" id="go">开始批量检查</button>
-
-      <div class="progress" id="progress">
-        <div><b id="progText">正在检查…</b></div>
-        <div class="progress-bar"><div class="progress-fill" id="progFill"></div></div>
-        <div class="progress-text" id="progHint">并发 3 份，要求抽取 1 次</div>
-      </div>
-
-      <div class="err" id="err"></div>
-
-      <div id="out"></div>
+<div class="modal" id="modal">
+  <div class="mcard">
+    <h3 id="mTitle">新建项目</h3>
+    <p id="mSub">一份老师要求，下面可以反复做检查与历史对比</p>
+    <label>项目名称</label>
+    <input id="mName" placeholder="例：数据库系统 · 课程设计">
+    <label>老师的要求</label>
+    <textarea id="mReq" placeholder="例：报告不少于 1500 字，须包含需求分析、数据库设计、系统实现、测试与结果分析四节…"></textarea>
+    <label>参考答案 / 要点（可选）</label>
+    <textarea id="mKey" placeholder="例：需求分析应包含功能需求与非功能需求；数据库设计要给出 E-R 图与主要表结构…"></textarea>
+    <div class="mfoot">
+      <button class="btn" id="mCancel">取消</button>
+      <button class="primary" id="mOk">创建</button>
     </div>
   </div>
 </div>
@@ -922,10 +1014,17 @@ html[data-theme="light"] .vbody::-webkit-scrollbar-thumb{background:rgba(20,25,3
 
 <script>
 const $ = (id) => document.getElementById(id);
-let PROGRESS = null;
-let DROP_FILES = [];
+let PROJECTS = [], CUR = null, TAB = 'check', DROP_FILES = [], PROGRESS = 0, EDITING = null;
 
-/* ===== 主题 ===== */
+const TYPE_LABEL = {content:'内容/论点', format:'格式/排版', quantity:'数量/字数', cite:'引用/参考文献', other:'其他'};
+
+function esc(s){
+  return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+function toast(text){
+  const el = $('toast'); el.textContent = text; el.classList.add('on');
+  clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('on'), 3000);
+}
 const THEME_KEY = 'teacher_theme';
 const ICON_SUN = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.2 5.2l1.4 1.4M17.4 17.4l1.4 1.4M18.8 5.2l-1.4 1.4M6.6 17.4l-1.4 1.4"/></svg>';
 const ICON_MOON = '<svg viewBox="0 0 24 24"><path d="M20.8 13.2A8.6 8.6 0 1 1 10.8 3.2a6.9 6.9 0 0 0 10 10Z"/></svg>';
@@ -940,224 +1039,293 @@ $('themeBtn').addEventListener('click', () => {
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 });
 
-/* ===== Toast ===== */
-let toastTimer = 0;
-function toast(text){
-  const el = $('toast');
-  el.textContent = text;
-  el.classList.add('on');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('on'), 3500);
+async function api(url, opts){
+  const r = await fetch(url, opts);
+  let j = {};
+  try { j = await r.json(); } catch(e){}
+  if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
 }
 
-/* ===== 稿件文件管理 ===== */
-function fmtSize(b){
-  if (b < 1024) return b + ' B';
-  if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
-  return (b/1024/1024).toFixed(1) + ' MB';
+/* ---------- 项目列表 ---------- */
+async function loadProjects(){
+  const j = await api('/api/teacher/projects');
+  PROJECTS = j.projects || [];
+  renderProjects();
 }
+function renderProjects(){
+  const box = $('projects');
+  if (!PROJECTS.length){ box.innerHTML = '<div class="pempty">还没有项目<br>点右上角 ＋ 新建</div>'; return; }
+  box.innerHTML = PROJECTS.map(p =>
+    '<div class="pitem ' + (CUR && CUR.id === p.id ? 'on' : '') + '" data-id="' + p.id + '">' +
+      '<div class="pn" title="' + esc(p.name) + '">' + esc(p.name) + '</div>' +
+      '<div class="pm">' + (p.runs ? (p.runs + ' 次检查 · ' + p.latest.avg_pass_rate + '%') : '未检查') + '</div>' +
+      '<button class="pdel" data-del="' + p.id + '" title="删除">×</button>' +
+    '</div>'
+  ).join('');
+}
+$('projects').addEventListener('click', async (e) => {
+  const del = e.target.closest('[data-del]');
+  if (del){
+    if (!confirm('删除这个项目？历史检查也会一起删掉。')) return;
+    try { await api('/api/teacher/projects/' + del.dataset.del, { method:'DELETE' }); }
+    catch(err){ toast(err.message); return; }
+    if (CUR && CUR.id === del.dataset.del) CUR = null;
+    await loadProjects(); showMain(); return;
+  }
+  const item = e.target.closest('[data-id]');
+  if (item){ await openProject(item.dataset.id); }
+});
+
+async function openProject(id){
+  try {
+    const j = await api('/api/teacher/projects/' + id);
+    CUR = j.project; TAB = 'check';
+    showMain();
+    renderProject();
+    renderProjects();
+  } catch(err){ toast(err.message); }
+}
+
+function showMain(){
+  const has = !!CUR;
+  $('noProject').hidden = has;
+  $('projView').hidden = !has;
+  $('topTitle').textContent = has ? ('教师端 · ' + CUR.name) : '教师端 · 作业检查管理';
+  if (has) renderProject(); 
+}
+
+function renderProject(){
+  if (!CUR) return;
+  $('pName').textContent = CUR.name;
+  const runs = CUR.runs || [];
+  $('pMeta').textContent = '创建于 ' + (CUR.created_at || '—') + ' · ' + runs.length + ' 次检查' +
+    (runs.length ? ' · 最近 ' + runs[runs.length-1].at : '');
+  $('reqText').textContent = CUR.requirement_text || '（空）';
+  $('keyText').textContent = CUR.answer_key || '（没填参考答案；只判「符不符合要求」）';
+  selectTab(TAB);
+  renderAnalysis();
+}
+
+function selectTab(tab){
+  TAB = tab;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('tabCheck').hidden = tab !== 'check';
+  $('tabAnalyze').hidden = tab !== 'analyze';
+  if (tab === 'analyze') renderAnalysis();
+}
+document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => selectTab(b.dataset.tab)));
+
+/* ---------- 新建 / 编辑 ---------- */
+function openModal(editing){
+  EDITING = editing || null;
+  const p = EDITING;
+  $('mTitle').textContent = p ? '编辑要求' : '新建项目';
+  $('mSub').textContent = p ? '改完只影响之后的检查；之前的检查结果保留' : '一份老师要求，下面可以反复做检查与历史对比';
+  $('mName').value = p ? p.name : '';
+  $('mReq').value = p ? (p.requirement_text || '') : '';
+  $('mKey').value = p ? (p.answer_key || '') : '';
+  $('mOk').textContent = p ? '保存' : '创建';
+  $('mOk').disabled = false;
+  $('modal').classList.add('on');
+  setTimeout(() => $('mName').focus(), 60);
+}
+$('newBtn').addEventListener('click', () => openModal(null));
+$('newBtn2').addEventListener('click', () => openModal(null));
+$('editBtn').addEventListener('click', () => CUR && openModal(CUR));
+$('mCancel').addEventListener('click', () => $('modal').classList.remove('on'));
+$('modal').addEventListener('click', (e) => { if (e.target === $('modal')) $('modal').classList.remove('on'); });
+$('delBtn').addEventListener('click', async () => {
+  if (!CUR) return;
+  if (!confirm('删除「' + CUR.name + '」？历史检查也会一起删掉。')) return;
+  try { await api('/api/teacher/projects/' + CUR.id, { method:'DELETE' }); } catch(err){ toast(err.message); return; }
+  CUR = null; await loadProjects(); showMain();
+});
+$('mOk').addEventListener('click', async () => {
+  const name = $('mName').value.trim();
+  const req = $('mReq').value;
+  const key = $('mKey').value;
+  if (!req.trim()){ toast('请填写老师的要求'); return; }
+  $('mOk').disabled = true;
+  const fd = new FormData();
+  fd.append('name', name || '未命名项目');
+  fd.append('requirement_text', req);
+  fd.append('answer_key', key);
+  try {
+    let j;
+    if (EDITING){ j = await api('/api/teacher/projects/' + EDITING.id, { method:'POST', body: fd }); }
+    else { j = await api('/api/teacher/projects', { method:'POST', body: fd }); }
+    $('modal').classList.remove('on');
+    await loadProjects();
+    const id = EDITING ? EDITING.id : j.project.id;
+    await openProject(id);
+    toast(EDITING ? '已保存' : '项目已创建');
+  } catch(err){ toast(err.message); }
+  finally { $('mOk').disabled = false; }
+});
+
+/* ---------- 文件 ---------- */
+function fmtSize(b){ return b < 1024 ? b + ' B' : (b < 1048576 ? (b/1024).toFixed(1) + ' KB' : (b/1048576).toFixed(1) + ' MB'); }
 function renderSubList(){
   const box = $('subList');
   if (!DROP_FILES.length){ box.innerHTML = ''; return; }
   box.innerHTML = DROP_FILES.map((f, i) =>
-    '<div class="fitem">' +
-      '<span class="fn" title="' + f.name + '">' + f.name + '</span>' +
-      '<span class="fs">' + fmtSize(f.size) + '</span>' +
-      '<button class="fx" data-ri="' + i + '" title="移除">×</button>' +
-    '</div>'
+    '<div class="fitem"><span class="fn" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+    '<span class="fs">' + fmtSize(f.size) + '</span>' +
+    '<button class="fx" data-ri="' + i + '" title="移除">×</button></div>'
   ).join('');
 }
 $('subDrop').addEventListener('click', () => $('subs').click());
-$('subs').addEventListener('change', e => {
-  DROP_FILES = [...e.target.files];
-  renderSubList();
-});
-['dragenter','dragover'].forEach(ev => $('subDrop').addEventListener(ev, e => {
-  e.preventDefault(); $('subDrop').classList.add('hot');
-}));
-['dragleave','drop'].forEach(ev => $('subDrop').addEventListener(ev, e => {
-  e.preventDefault(); $('subDrop').classList.remove('hot');
-}));
-$('subDrop').addEventListener('drop', e => {
-  const files = e.dataTransfer.files;
-  if (files && files.length){ DROP_FILES = [...files]; renderSubList(); }
-});
-$('subList').addEventListener('click', e => {
-  const x = e.target.closest('.fx');
-  if (x){ DROP_FILES.splice(+x.dataset.ri, 1); renderSubList(); }
-});
+$('subs').addEventListener('change', e => { DROP_FILES = [...e.target.files]; renderSubList(); });
+['dragenter','dragover'].forEach(ev => $('subDrop').addEventListener(ev, e => { e.preventDefault(); $('subDrop').classList.add('hot'); }));
+['dragleave','drop'].forEach(ev => $('subDrop').addEventListener(ev, e => { e.preventDefault(); $('subDrop').classList.remove('hot'); }));
+$('subDrop').addEventListener('drop', e => { const f = e.dataTransfer.files; if (f && f.length){ DROP_FILES = [...f]; renderSubList(); } });
+$('subList').addEventListener('click', e => { const x = e.target.closest('.fx'); if (x){ DROP_FILES.splice(+x.dataset.ri, 1); renderSubList(); } });
 
-/* ===== 主按钮 ===== */
+/* ---------- 运行检查 ---------- */
 $('go').addEventListener('click', async () => {
+  if (!CUR){ toast('先新建或选择项目'); return; }
   const files = DROP_FILES.length ? DROP_FILES : $('subs').files;
   if (!files.length){ $('err').textContent = '请先选择稿件文件（拖拽或点击上传区）'; return; }
   $('err').textContent = '';
-
   const fd = new FormData();
-  fd.append('requirement_text', $('reqText').value);
-  if ($('reqFile').files[0]) fd.append('requirement', $('reqFile').files[0]);
-  const keyEl = $('keyText');
-  if (keyEl && keyEl.value.trim()) fd.append('answer_key', keyEl.value);
   for (const f of files) fd.append('submissions', f);
-
   const total = files.length;
   $('go').disabled = true;
   $('go').textContent = '检查中，约 ' + Math.max(1, Math.ceil(total * 20 / 60)) + ' 分钟…';
-  $('out').innerHTML = '';
-
-  // 进度条（乐观估算，因为 API 是同步返回）
   $('progress').classList.add('show');
   const fill = $('progFill'), txt = $('progText'), hint = $('progHint');
-  fill.style.width = '0'; txt.textContent = '正在抽取要求文档…';
-  hint.textContent = '共 ' + total + ' 份稿件';
+  fill.style.width = '0'; txt.textContent = '正在抽取要求文档…'; hint.textContent = '共 ' + total + ' 份稿件';
   PROGRESS = 0;
-  const progTimer = setInterval(() => {
+  const timer = setInterval(() => {
     PROGRESS = Math.min(95, PROGRESS + (0.5 + Math.random() * 1.2));
     fill.style.width = PROGRESS + '%';
-    if (PROGRESS < 15) txt.textContent = '正在抽取要求文档…';
-    else if (PROGRESS < 80) txt.textContent = '检查中 ' + Math.floor(PROGRESS) + '% · 并发 3';
-    else txt.textContent = '即将完成…';
+    txt.textContent = PROGRESS < 15 ? '正在抽取要求文档…' : (PROGRESS < 80 ? '检查中 ' + Math.floor(PROGRESS) + '% · 并发 3' : '即将完成…');
   }, 400);
-
   try {
-    const r = await fetch('/api/teacher/batch', { method: 'POST', body: fd });
-    const j = await r.json();
-    clearInterval(progTimer);
-    fill.style.width = '100%';
-    txt.textContent = '完成 ✓';
-    setTimeout(() => $('progress').classList.remove('show'), 600);
-
-    if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-    renderReport(j);
-    setTimeout(() => out.scrollIntoView({behavior: 'smooth', block: 'start'}), 150);
-    if (j.failures && j.failures.length){
-      $('err').textContent = '有 ' + j.failures.length + ' 份解析失败：' +
-        j.failures.map(f => f.name).join('、');
-    }
-    toast('完成！共 ' + (j.total || total) + ' 份稿件');
-  } catch (e) {
-    clearInterval(progTimer);
-    $('progress').classList.remove('show');
-    $('err').textContent = '批量检查失败：' + e.message;
+    const j = await api('/api/teacher/projects/' + CUR.id + '/batch', { method:'POST', body: fd });
+    clearInterval(timer); fill.style.width = '100%'; txt.textContent = '完成 ✓';
+    setTimeout(() => $('progress').classList.remove('show'), 500);
+    DROP_FILES = []; renderSubList();
+    await loadProjects();
+    const pj = await api('/api/teacher/projects/' + CUR.id);
+    CUR = pj.project;
+    renderProject();
+    selectTab('analyze');
+    if (j.failures && j.failures.length) $('err').textContent = '有 ' + j.failures.length + ' 份解析失败：' + j.failures.map(f => f.name).join('、');
+    toast('完成！本次 ' + ((j.summary || {}).students || total) + ' 份');
+  } catch(err){
+    clearInterval(timer); $('progress').classList.remove('show');
+    $('err').textContent = '检查失败：' + err.message;
   } finally {
-    $('go').disabled = false;
-    $('go').textContent = '开始批量检查';
+    $('go').disabled = false; $('go').textContent = '开始检查';
   }
 });
 
-/* ===== 报告渲染 v2：统计卡 + 错误排名条形图 + 类型 + 学生排名 + 建议 ===== */
-function escHtml(s){
-  return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-}
+/* ---------- 分析渲染 ---------- */
 function riskBadge(r){
   const cls = r === '高' ? 'high' : (r === '中' ? 'mid' : 'low');
-  return '<span class="badge ' + cls + '">' + escHtml(r || '低') + '</span>';
+  return '<span class="badge ' + cls + '">' + esc(r || '低') + '</span>';
 }
-const TYPE_LABEL = {content:'内容/论点', format:'格式/排版', quantity:'数量/字数', cite:'引用/参考文献', other:'其他'};
 
-function renderReport(j){
-  const box = $('out');
+function renderReportInto(box, j){
   const s = j.summary || {};
-  const total = s.students || 0;
-  const failed = s.failed || 0;
-  const avg = s.avg_pass_rate || 0;
+  const total = s.students || 0, failed = s.failed || 0, avg = s.avg_pass_rate || 0;
   const riskMap = s.risk_counts || {};
-  const high = riskMap['高'] ?? riskMap.high ?? 0;
-  const mid = riskMap['中'] ?? riskMap.mid ?? 0;
-  const low = riskMap['低'] ?? riskMap.low ?? 0;
-  const items = s.items || [];
-  const types = s.type_rows || [];
-  const ranking = s.ranking || [];
-  const answerPoints = s.answer_points || 0;
-  const reqCount = s.requirement_count || 0;
+  const high = riskMap['高'] ?? 0, reqCount = s.requirement_count || 0, answerPoints = s.answer_points || 0;
+  const items = s.items || [], types = s.type_rows || [], ranking = s.ranking || [];
 
-  let html = '';
-
-  html += '<div class="stats">' +
+  let html = '<div class="stats">' +
     '<div class="stat-card total"><div class="n">' + total + '</div><div class="l">参与检查稿件</div></div>' +
     '<div class="stat-card ' + (avg >= 80 ? 'ok' : avg >= 60 ? 'warn' : 'loss') + '"><div class="n">' + avg + '%</div><div class="l">平均达标率</div></div>' +
     '<div class="stat-card loss"><div class="n">' + high + '</div><div class="l">高风险（硬性缺失）</div></div>' +
-    '<div class="stat-card ok"><div class="n">' + reqCount + '</div><div class="l">要求条目' + (answerPoints ? '（含答案要点 ' + answerPoints + ' 条）' : '') + '</div></div>' +
+    '<div class="stat-card ok"><div class="n">' + reqCount + '</div><div class="l">要求条目' + (answerPoints ? '（答案要点 ' + answerPoints + '）' : '') + '</div></div>' +
   '</div>';
 
   html += '<div class="res-grid">';
-
-  // 左：错误排名
   html += '<div class="card"><h3>错误排名 · 按「缺失 + 部分达标」人数</h3>';
-  if (!items.length){
-    html += '<div class="sec-note">没有可统计的条目</div>';
-  } else {
+  if (!items.length) html += '<div class="sec-note">没有可统计的条目</div>';
+  else {
     html += '<div class="bars">';
     items.slice(0, 8).forEach((it, i) => {
       const rate = it.error_rate || 0;
       const cls = (it.missing_rate || 0) >= 50 ? '' : (rate >= 30 ? 'warn' : 'ok');
-      html += '<div class="bar-row">' +
-        '<div class="bar-label" title="' + escHtml(it.desc) + '">' + (i + 1) + '. ' + escHtml(it.desc) +
-          '<span class="tag">' + escHtml(TYPE_LABEL[it.type] || it.type) + '</span></div>' +
+      html += '<div class="bar-row"><div class="bar-label" title="' + esc(it.desc) + '">' + (i + 1) + '. ' + esc(it.desc) +
+        '<span class="tag">' + esc(TYPE_LABEL[it.type] || it.type) + '</span></div>' +
         '<div class="bar-track"><div class="bar-fill ' + cls + '" style="width:' + rate + '%"></div></div>' +
-        '<div class="bar-val">' + rate + '%</div>' +
-      '</div>';
-      html += '<div class="advice-line">缺 ' + (it.missing || 0) + '/' + total + '，部分 ' + (it.partial || 0) + '/' + total +
-        ' · ' + escHtml(it.advice || '') + '</div>';
+        '<div class="bar-val">' + rate + '%</div></div>';
+      html += '<div class="advice-line">缺 ' + (it.missing || 0) + '/' + total + '，部分 ' + (it.partial || 0) + '/' + total + ' · ' + esc(it.advice || '') + '</div>';
     });
     html += '</div>';
   }
   html += '</div>';
 
-  // 右：按类型 + 学生排名
   html += '<div class="card"><h3>按类型看薄弱环节</h3>';
   types.forEach(t => {
     const v = t.avg_error_rate || 0;
-    html += '<div class="type-row">' +
-      '<div>' + escHtml(TYPE_LABEL[t.type] || t.type) + ' <span style="color:var(--dim2)">(' + t.count + ')</span></div>' +
+    html += '<div class="type-row"><div>' + esc(TYPE_LABEL[t.type] || t.type) + ' <span style="color:var(--dim2)">(' + t.count + ')</span></div>' +
       '<div class="bar-track"><div class="bar-fill ' + (v >= 60 ? '' : v >= 30 ? 'warn' : 'ok') + '" style="width:' + v + '%"></div></div>' +
-      '<div class="bar-val">' + v + '%</div>' +
-    '</div>';
+      '<div class="bar-val">' + v + '%</div></div>';
   });
-  if (!types.length) html += '<div class="sec-note">—</div>';
-
   html += '<h3 style="margin-top:20px">学生排名（达标率）</h3>';
   ranking.slice(0, 10).forEach(st => {
-    html += '<div class="rank-row ' + (st.rank === 1 ? 'top1' : '') + '">' +
-      '<div class="rank-no">' + st.rank + '</div>' +
-      '<div class="rank-name" title="' + escHtml(st.name) + '">' + escHtml(st.name) + '</div>' +
+    html += '<div class="rank-row ' + (st.rank === 1 ? 'top1' : '') + '"><div class="rank-no">' + st.rank + '</div>' +
+      '<div class="rank-name" title="' + esc(st.name) + '">' + esc(st.name) + '</div>' +
       '<div class="bar-track"><div class="bar-fill ' + ((st.pass_rate || 0) >= 80 ? 'ok' : (st.pass_rate || 0) >= 50 ? 'warn' : '') + '" style="width:' + (st.pass_rate || 0) + '%"></div></div>' +
-      '<div>' + riskBadge(st.risk) + '</div>' +
-    '</div>';
+      '<div>' + riskBadge(st.risk) + '</div></div>';
   });
-  if (!ranking.length) html += '<div class="sec-note">—</div>';
   html += '</div></div>';
 
-  // 教学建议
   const weak = items.filter(it => (it.error_rate || 0) > 0).slice(0, 6);
   html += '<div class="card" style="margin-top:14px"><h3>教学建议（规则生成，可逐条核对）</h3>';
   if (weak.length){
     html += '<div class="advice-cards">';
     weak.forEach(it => {
-      html += '<div class="advice-card"><div class="ico">!</div><div><b>' + escHtml(it.desc) + '</b>' +
-        '<br>错误率 ' + it.error_rate + '%（缺 ' + (it.missing || 0) + '/' + total + '） · ' + escHtml(it.advice || '') + '</div></div>';
+      html += '<div class="advice-card"><div class="ico">!</div><div><b>' + esc(it.desc) + '</b><br>错误率 ' + it.error_rate +
+        '%（缺 ' + (it.missing || 0) + '/' + total + '） · ' + esc(it.advice || '') + '</div></div>';
     });
     html += '</div>';
-  } else {
-    html += '<div class="sec-note">所有条目均达标。</div>';
-  }
+  } else html += '<div class="sec-note">所有条目均达标。</div>';
   if (failed) html += '<div class="sec-note" style="margin-top:12px">有 ' + failed + ' 份解析失败，未计入统计。</div>';
   html += '</div>';
-
-  // 完整 Markdown 报告
-  html += '<details class="fullreport"><summary>查看完整报告（Markdown 渲染版）</summary>' +
-    '<div class="report">' + (j.report_html || '') + '</div></details>';
-
+  if (j.report_html){
+    html += '<details class="fullreport"><summary>查看完整报告（Markdown 渲染版）</summary><div class="report">' + j.report_html + '</div></details>';
+  }
   box.innerHTML = html;
 }
 
-/* ===== 空白状态提示 ===== */
-$('out').innerHTML =
-  '<div class="empty">' +
-    '<div class="eico"><svg viewBox="0 0 24 24"><path d="M20 21H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5l2-2h9a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1Z"/></svg></div>' +
-    '<div class="et">还没有结果</div>' +
-    '<div class="es">上传老师的要求和全班稿件，点「开始批量检查」后这里会出班级共性缺失报告</div>' +
-  '</div>';
-</script>
-</div></body></html>"""
+function renderAnalysis(){
+  const body = $('anBody');
+  if (!CUR) { body.innerHTML = ''; return; }
+  const runs = CUR.runs || [];
+  if (!runs.length){
+    body.innerHTML = '<div class="empty"><div class="eico"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6"/></svg></div>' +
+      '<div class="et">还没有检查记录</div><div class="es">在「检查」里上传一个班的稿件，跑完这里会出现分析——<br>错误排名、薄弱类型、学生排名与教学建议。</div></div>';
+    return;
+  }
+  const latest = runs[runs.length - 1];
+  const s = latest.summary || {};
+  let html = '';
+  html += '<div class="card" style="margin-bottom:14px"><h3>分析 · ' + esc(CUR.name) + '</h3>' +
+    '<div class="sec-note" style="margin:0 0 6px">最近一次：' + esc(latest.at) + ' · ' + latest.students + ' 份 · 平均达标率 ' + latest.avg_pass_rate + '%</div>' +
+    '<div class="hist"><table><thead><tr><th>时间</th><th>份数</th><th>平均达标率</th><th>高风险</th><th>较上次</th></tr></thead><tbody>';
+  let prevAvg = null;
+  runs.forEach(r => {
+    let delta = '';
+    if (prevAvg !== null){
+      const d = Math.round((r.avg_pass_rate - prevAvg) * 10) / 10;
+      delta = d > 0 ? '<span style="color:var(--green)">+' + d + ' 点</span>' : (d < 0 ? '<span style="color:var(--red)">' + d + ' 点</span>' : '持平');
+    } else delta = '—';
+    html += '<tr><td>' + esc(r.at) + '</td><td>' + r.students + '</td><td>' + r.avg_pass_rate + '%</td><td>' + (r.high_risk ?? 0) + '</td><td>' + delta + '</td></tr>';
+    prevAvg = r.avg_pass_rate;
+  });
+  html += '</tbody></table></div></div>';
+  html += '<div id="anDetail"></div>';
+  body.innerHTML = html;
+  renderReportInto($('anDetail'), { summary: s, report_html: latest.report_html || '' });
+}
 
+loadProjects().then(() => showMain());
+</script>
+</body></html>
+"""
