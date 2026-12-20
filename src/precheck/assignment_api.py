@@ -582,6 +582,21 @@ def teacher_page() -> str:
 
 
 
+@router.post("/api/teacher/parse-document")
+async def api_teacher_parse_document(file: UploadFile = File(...)):
+    """把上传的要求/参考答案文件（docx/pdf/md/txt）解析成文本，回填到前端输入框。"""
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            text = _save_and_parse(file, Path(tmpdir), "doc")
+    except DocumentParseError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": f"读取失败：{exc}"}, status_code=500)
+    if not text.strip():
+        return JSONResponse({"ok": False, "error": "文件里没有可读文字（扫描件请先做 OCR）"}, status_code=400)
+    return {"ok": True, "text": text, "filename": file.filename or ""}
+
+
 # ---------- 教师端：项目化管理（要求 + 检查历史） ----------
 
 
@@ -881,6 +896,10 @@ body.over{outline:2px dashed var(--accent);outline-offset:-8px}
 .mcard input,.mcard textarea{width:100%;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:13.5px/1.7 inherit;outline:none}
 .mcard input:focus,.mcard textarea:focus{border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-bg)}
 .mcard textarea{min-height:110px;resize:vertical}
+.mrow{display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;gap:8px}
+.mrow label{margin:0 !important}
+.mrow .btn{padding:5px 10px;font-size:12px;flex:none}
+.mhint{font-size:11px;color:var(--dim2);margin-top:4px;min-height:15px}
 .mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .mfoot .primary{background:var(--accent);color:#0A0B0E;border:0;border-radius:9px;padding:10px 22px;font-weight:650;cursor:pointer;font-size:13.5px}
 .mfoot .primary:disabled{opacity:.5}
@@ -999,10 +1018,12 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
     <p id="mSub">一份老师要求，下面可以反复做检查与历史对比</p>
     <label>项目名称</label>
     <input id="mName" placeholder="例：数据库系统 · 课程设计">
-    <label>老师的要求</label>
+    <div class="mrow"><label>老师的要求</label><button type="button" class="btn" id="mReqPick">从文件选择</button><input type="file" id="mReqFile" accept=".docx,.pdf,.md,.txt" hidden></div>
     <textarea id="mReq" placeholder="例：报告不少于 1500 字，须包含需求分析、数据库设计、系统实现、测试与结果分析四节…"></textarea>
-    <label>参考答案 / 要点（可选）</label>
+    <div class="mhint" id="mReqHint"></div>
+    <div class="mrow"><label>参考答案 / 要点（可选）</label><button type="button" class="btn" id="mKeyPick">从文件选择</button><input type="file" id="mKeyFile" accept=".docx,.pdf,.md,.txt" hidden></div>
     <textarea id="mKey" placeholder="例：需求分析应包含功能需求与非功能需求；数据库设计要给出 E-R 图与主要表结构…"></textarea>
+    <div class="mhint" id="mKeyHint"></div>
     <div class="mfoot">
       <button class="btn" id="mCancel">取消</button>
       <button class="primary" id="mOk">创建</button>
@@ -1125,6 +1146,8 @@ function openModal(editing){
   $('mName').value = p ? p.name : '';
   $('mReq').value = p ? (p.requirement_text || '') : '';
   $('mKey').value = p ? (p.answer_key || '') : '';
+  $('mReqHint').textContent = '';
+  $('mKeyHint').textContent = '';
   $('mOk').textContent = p ? '保存' : '创建';
   $('mOk').disabled = false;
   $('modal').classList.add('on');
@@ -1135,6 +1158,26 @@ $('newBtn2').addEventListener('click', () => openModal(null));
 $('editBtn').addEventListener('click', () => CUR && openModal(CUR));
 $('mCancel').addEventListener('click', () => $('modal').classList.remove('on'));
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) $('modal').classList.remove('on'); });
+
+/* ---------- 从文件读取：要求 / 参考答案（docx/pdf/md/txt） ---------- */
+function bindPicker(btnId, fileId, targetId, hintId){
+  const btn = $(btnId), inp = $(fileId), target = $(targetId), hint = $(hintId);
+  if (!btn || !inp) return;
+  btn.addEventListener('click', () => inp.click());
+  inp.addEventListener('change', async () => {
+    const f = inp.files[0]; if (!f) return;
+    hint.textContent = '正在读取：' + f.name + ' …';
+    const fd = new FormData(); fd.append('file', f);
+    try {
+      const j = await api('/api/teacher/parse-document', { method: 'POST', body: fd });
+      target.value = j.text || '';
+      hint.textContent = '已从文件读取：' + (j.filename || f.name) + '（' + (j.text || '').length + ' 字）';
+    } catch(err){ hint.textContent = '读取失败：' + err.message; }
+    finally { inp.value = ''; }
+  });
+}
+bindPicker('mReqPick', 'mReqFile', 'mReq', 'mReqHint');
+bindPicker('mKeyPick', 'mKeyFile', 'mKey', 'mKeyHint');
 $('delBtn').addEventListener('click', async () => {
   if (!CUR) return;
   if (!confirm('删除「' + CUR.name + '」？历史检查也会一起删掉。')) return;
