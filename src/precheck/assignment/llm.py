@@ -1,4 +1,4 @@
-﻿"""LLM 适配层：默认走基座的 provider 配置，可用环境变量覆盖。
+"""LLM 适配层：默认走基座的 provider 配置，可用环境变量覆盖。
 
 为什么需要这层：
 - 正常部署时，基座从 `data/user/settings/model_catalog.json` 读 provider，直接调
@@ -25,10 +25,23 @@ ENV_MODEL = "DEEPTUTOR_ASSIGNMENT_MODEL"
 def _override() -> dict[str, str]:
     """收集覆盖参数。
 
-    顺序：DEEPTUTOR_ASSIGNMENT_* > DEEPSEEK_* > 项目根 .env 里的 DEEPSEEK_*。
+    顺序：请求头里的用户配置（X-LLM-Key…）> DEEPTUTOR_ASSIGNMENT_* > DEEPSEEK_* > 项目根 .env。
     都没有时返回空字典——在 DeepTutor 宿主里会走基座的 complete；
     在 precheck 宿主里没有基座，此时会抛"未配置模型"的明确错误。
     """
+    try:  # 用户在浏览器里填的 Key（通过请求头带上来），优先
+        from ..request_llm import current_config
+
+        rc = current_config()
+        if rc and rc.get("api_key"):
+            return {
+                "api_key": rc["api_key"],
+                "base_url": rc.get("base_url") or "https://api.deepseek.com/v1",
+                "model": rc.get("model") or "deepseek-chat",
+            }
+    except Exception:  # noqa: BLE001 - 基座/独立使用环境下没有这个模块，照旧走环境变量
+        pass
+
     api_key = os.environ.get(ENV_API_KEY) or os.environ.get("DEEPSEEK_API_KEY") or ""
     base_url = os.environ.get(ENV_BASE_URL) or os.environ.get("DEEPSEEK_BASE_URL") or ""
     model = os.environ.get(ENV_MODEL) or os.environ.get("DEEPSEEK_MODEL") or ""

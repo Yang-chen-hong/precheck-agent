@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import __version__
@@ -33,6 +33,20 @@ from .report import render_markdown
 from .router import decide
 
 app = FastAPI(title="Precheck Agent", version=__version__)
+
+
+@app.middleware("http")
+async def _llm_request_middleware(request, call_next):
+    """把请求头里的用户 API 配置（X-LLM-Key/Base/Model）绑到本次请求。"""
+    from .request_llm import config_from_headers, reset_config, set_config
+
+    cfg = config_from_headers(request.headers)
+    token = set_config(cfg) if cfg else None
+    try:
+        return await call_next(request)
+    finally:
+        if token is not None:
+            reset_config(token)
 app.include_router(assignment_router)  # 第二条能力线：作业要求检查（/assignment）
 REPORT_DIR = Path("reports")
 SESSION_DIR = REPORT_DIR / "sessions"
@@ -139,6 +153,18 @@ def healthz() -> dict:
         "llm_configured": bool(llm),
         "model": llm.get("model", ""),
     }
+
+
+@app.post("/api/llm/test")
+async def api_llm_test() -> dict:
+    """用当前配置（请求头里的用户 Key，或服务端环境变量）试调一次模型。"""
+    try:
+        from .assignment.llm import call_llm
+
+        reply = await call_llm("只回复 OK", "你是测试助手，只需回复 OK")
+        return {"ok": True, "reply": (reply or "")[:80]}
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(exc)[:200]}, status_code=400)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1154,6 +1180,22 @@ body.over .empty{border-color:var(--accent);background:var(--accent-bg)}
   </div>
 </div>
 
+<div id="llmModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:120;align-items:center;justify-content:center">
+  <div style="width:440px;max-width:92vw;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px">
+    <div style="font-weight:700;font-size:15px;margin-bottom:6px">模型设置（API Key）</div>
+    <div style="color:var(--dim);font-size:12px;margin-bottom:12px;line-height:1.7">只保存在你的浏览器里，随请求发给本服务，不写入服务器。<br>不填则使用服务器端统一配置。</div>
+    <input id="llmKey" type="password" placeholder="sk-..." style="width:100%;margin-bottom:8px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg2);color:var(--fg)">
+    <input id="llmBase" placeholder="Base URL" value="https://api.deepseek.com/v1" style="width:100%;margin-bottom:8px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg2);color:var(--fg)">
+    <input id="llmModel" placeholder="模型名" value="deepseek-chat" style="width:100%;margin-bottom:10px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg2);color:var(--fg)">
+    <div id="llmMsg" style="font-size:12px;color:var(--dim);min-height:16px;margin-bottom:8px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button id="llmTest" style="padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer;font-size:13px">测试连接</button>
+      <button id="llmCancel" style="padding:8px 14px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--fg);cursor:pointer;font-size:13px">取消</button>
+      <button id="llmSave" style="padding:8px 18px;border-radius:9px;border:0;background:var(--accent);color:#0A0B0E;font-weight:600;cursor:pointer;font-size:13px">保存</button>
+    </div>
+  </div>
+</div>
+
 <div class="shell">
   <aside class="side" id="side">
     <div class="rail">
@@ -1208,6 +1250,7 @@ body.over .empty{border-color:var(--accent);background:var(--accent-bg)}
         <svg viewBox="0 0 24 24"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 18h15Z"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>
         <i class="dot" id="taskDot"></i>
       </button>
+      <button class="tbtn" id="llmBtn" title="模型设置（API Key）">⚙</button>
       <span class="who"><span id="whoami"></span>
         <button class="logout" id="logout">退出</button></span>
     </div>
@@ -1395,6 +1438,13 @@ function fmt(t){ return esc(t).replace(/\n/g,'<br>'); }
 function authH(extra){
   const h = Object.assign({}, extra || {});
   if (TOKEN) h['Authorization'] = 'Bearer ' + TOKEN;
+  // 浏览器里配置的模型 Key 随请求头带上（不落盘）
+  const k = localStorage.getItem('pk_llm_key');
+  if (k){
+    h['X-LLM-Key'] = k;
+    h['X-LLM-Base'] = localStorage.getItem('pk_llm_base') || 'https://api.deepseek.com/v1';
+    h['X-LLM-Model'] = localStorage.getItem('pk_llm_model') || 'deepseek-chat';
+  }
   return h;
 }
 async function api(path, opts){
@@ -1404,6 +1454,36 @@ async function api(path, opts){
   if (r.status === 401){ doLogout('登录已失效，请重新登录'); throw new Error('未登录'); }
   return r;
 }
+
+/* ---------- 模型设置（用户自己的 API Key，存浏览器） ---------- */
+function llmOpen(){
+  $('llmKey').value = localStorage.getItem('pk_llm_key') || '';
+  $('llmBase').value = localStorage.getItem('pk_llm_base') || 'https://api.deepseek.com/v1';
+  $('llmModel').value = localStorage.getItem('pk_llm_model') || 'deepseek-chat';
+  $('llmMsg').textContent = '';
+  $('llmModal').style.display = 'flex';
+}
+function llmSave(){
+  localStorage.setItem('pk_llm_key', $('llmKey').value.trim());
+  localStorage.setItem('pk_llm_base', $('llmBase').value.trim() || 'https://api.deepseek.com/v1');
+  localStorage.setItem('pk_llm_model', $('llmModel').value.trim() || 'deepseek-chat');
+}
+$('llmBtn').addEventListener('click', llmOpen);
+$('llmCancel').addEventListener('click', () => $('llmModal').style.display = 'none');
+$('llmSave').addEventListener('click', () => { llmSave(); $('llmModal').style.display = 'none'; toast('已保存到本浏览器'); });
+$('llmTest').addEventListener('click', async () => {
+  llmSave();
+  $('llmMsg').textContent = '正在测试…';
+  try {
+    const r = await fetch('/api/llm/test', { method: 'POST', headers: authH({}) });
+    const j = await r.json();
+    $('llmMsg').textContent = j.ok ? ('连接成功：' + (j.reply || 'OK')) : ('失败：' + (j.error || '未知错误'));
+    $('llmMsg').style.color = j.ok ? 'var(--green)' : 'var(--red)';
+  } catch (e) {
+    $('llmMsg').textContent = '失败：' + e.message;
+    $('llmMsg').style.color = 'var(--red)';
+  }
+});
 
 /* ---------- 渲染消息 ---------- */
 function renderRow(m){

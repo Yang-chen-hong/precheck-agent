@@ -39,6 +39,22 @@ def _load_dotenv(path: Path) -> None:
 
 def load_settings(backend: str | None = None, **overrides) -> Settings:
     """.env（项目根）→ 环境变量 → 显式参数，后者优先。"""
+    # 浏览器里填的 Key（请求头带上来）优先于服务端配置
+    try:
+        from .request_llm import current_config
+
+        rc = current_config()
+        if rc and rc.get("api_key"):
+            settings = Settings(
+                backend="deepseek",
+                api_key=rc["api_key"],
+                base_url=rc.get("base_url") or "https://api.deepseek.com/v1",
+                model=rc.get("model") or "deepseek-chat",
+            )
+            return replace(settings, **_clean(overrides))
+    except Exception:  # noqa: BLE001
+        pass
+
     _load_dotenv(Path.cwd() / ".env")
     _load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 

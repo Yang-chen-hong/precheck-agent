@@ -936,6 +936,7 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
     <div class="top">
       <h1 id="topTitle">教师端 · 作业检查管理</h1>
       <div class="spacer"></div>
+      <button class="btn" id="llmBtn" style="margin-right:8px">⚙ 模型设置</button>
       <span class="who">项目化管理 · 检查 / 分析</span>
     </div>
 
@@ -1031,6 +1032,25 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
   </div>
 </div>
 
+<div class="modal" id="llmModal">
+  <div class="mcard">
+    <h3>模型设置（API Key）</h3>
+    <p>只保存在你的浏览器里，随请求发给本服务，不写入服务器。不填则使用服务器端统一配置。</p>
+    <label>API Key</label>
+    <input id="llmKey" type="password" placeholder="sk-...">
+    <label>Base URL</label>
+    <input id="llmBase" value="https://api.deepseek.com/v1">
+    <label>模型</label>
+    <input id="llmModel" value="deepseek-chat">
+    <div class="mhint" id="llmMsg"></div>
+    <div class="mfoot">
+      <button class="btn" id="llmTest" type="button">测试连接</button>
+      <button class="btn" id="llmCancel" type="button">取消</button>
+      <button class="primary" id="llmSave" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -1060,7 +1080,19 @@ $('themeBtn').addEventListener('click', () => {
   applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
 });
 
+function llmH(extra){
+  const h = Object.assign({}, extra || {});
+  const k = localStorage.getItem('pk_llm_key');
+  if (k){
+    h['X-LLM-Key'] = k;
+    h['X-LLM-Base'] = localStorage.getItem('pk_llm_base') || 'https://api.deepseek.com/v1';
+    h['X-LLM-Model'] = localStorage.getItem('pk_llm_model') || 'deepseek-chat';
+  }
+  return h;
+}
 async function api(url, opts){
+  opts = opts || {};
+  opts.headers = llmH(opts.headers);
   const r = await fetch(url, opts);
   let j = {};
   try { j = await r.json(); } catch(e){}
@@ -1367,6 +1399,34 @@ function renderAnalysis(){
   body.innerHTML = html;
   renderReportInto($('anDetail'), { summary: s, report_html: latest.report_html || '' });
 }
+
+/* ---------- 模型设置 ---------- */
+function llmOpenModal(){
+  $('llmKey').value = localStorage.getItem('pk_llm_key') || '';
+  $('llmBase').value = localStorage.getItem('pk_llm_base') || 'https://api.deepseek.com/v1';
+  $('llmModel').value = localStorage.getItem('pk_llm_model') || 'deepseek-chat';
+  $('llmMsg').textContent = '';
+  $('llmModal').classList.add('on');
+}
+function llmSaveLocal(){
+  localStorage.setItem('pk_llm_key', $('llmKey').value.trim());
+  localStorage.setItem('pk_llm_base', $('llmBase').value.trim() || 'https://api.deepseek.com/v1');
+  localStorage.setItem('pk_llm_model', $('llmModel').value.trim() || 'deepseek-chat');
+}
+$('llmBtn').addEventListener('click', llmOpenModal);
+$('llmCancel').addEventListener('click', () => $('llmModal').classList.remove('on'));
+$('llmModal').addEventListener('click', e => { if (e.target === $('llmModal')) $('llmModal').classList.remove('on'); });
+$('llmSave').addEventListener('click', () => { llmSaveLocal(); $('llmModal').classList.remove('on'); toast('已保存到本浏览器'); });
+$('llmTest').addEventListener('click', async () => {
+  llmSaveLocal();
+  const m = $('llmMsg'); m.textContent = '正在测试…'; m.style.color = 'var(--dim2)';
+  try {
+    const r = await fetch('/api/llm/test', { method: 'POST', headers: llmH({}) });
+    const j = await r.json();
+    m.textContent = j.ok ? ('连接成功：' + (j.reply || 'OK')) : ('失败：' + (j.error || '未知错误'));
+    m.style.color = j.ok ? 'var(--green)' : 'var(--red)';
+  } catch(err){ m.textContent = '失败：' + err.message; m.style.color = 'var(--red)'; }
+});
 
 loadProjects().then(() => showMain());
 </script>
