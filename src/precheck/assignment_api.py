@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from .assignment import DocumentParseError, parse_document, run_check
 from .assignment.batch import check_batch, render_class_report, summarize
@@ -632,6 +632,30 @@ async def api_teacher_batch(
         "failures": failures,
         "dropped_items": dropped,
     }
+
+
+@router.get("/api/teacher/projects/{pid}/report.md")
+def api_teacher_project_report(pid: str):
+    """导出项目最近一次检查的 Markdown 报告（浏览器下载）。"""
+    from urllib.parse import quote
+
+    project = teacher_store.get_project(pid)
+    if project is None:
+        return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
+    runs = project.get("runs") or []
+    if not runs:
+        return JSONResponse({"ok": False, "error": "还没有检查记录，无法导出"}, status_code=404)
+    md = (runs[-1].get("report_md") or "").strip()
+    if not md:
+        return JSONResponse({"ok": False, "error": "报告内容为空"}, status_code=404)
+    filename = (project.get("name") or "检查报告") + "-检查报告.md"
+    for ch in '\\/:*?"<>|':
+        filename = filename.replace(ch, "_")
+    return PlainTextResponse(
+        md + "\n",
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
 
 
 @router.get("/teacher", response_class=HTMLResponse)
@@ -1632,7 +1656,7 @@ function renderAnalysis(){
   const latest = runs[runs.length - 1];
   const s = latest.summary || {};
   let html = '';
-  html += '<div class="card" style="margin-bottom:14px"><h3>分析 · ' + esc(CUR.name) + '</h3>' +
+  html += '<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px"><h3 style="margin:0">分析 · ' + esc(CUR.name) + '</h3><button class="btn" id="exportBtn" type="button">导出报告（.md）</button></div>' +
     '<div class="sec-note" style="margin:0 0 6px">最近一次：' + esc(latest.at) + ' · ' + latest.students + ' 份 · 平均达标率 ' + latest.avg_pass_rate + '%</div>' +
     '<div class="hist"><table><thead><tr><th>时间</th><th>份数</th><th>平均达标率</th><th>高风险</th><th>较上次</th></tr></thead><tbody>';
   let prevAvg = null;
@@ -1649,6 +1673,24 @@ function renderAnalysis(){
   html += '<div id="anDetail"></div>';
   body.innerHTML = html;
   renderReportInto($('anDetail'), { summary: s, report_html: latest.report_html || '' });
+  const exportBtn = $('exportBtn');
+  if (exportBtn) exportBtn.addEventListener('click', exportReportMd);
+}
+
+async function exportReportMd(){
+  if (!CUR) return;
+  try {
+    const r = await fetch('/api/teacher/projects/' + CUR.id + '/report.md', { headers: llmH({}) });
+    if (!r.ok){ const j = await r.json().catch(() => ({})); toast('导出失败：' + (j.error || ('HTTP ' + r.status))); return; }
+    const txt = await r.text();
+    const blob = new Blob([txt], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (CUR.name || '检查报告').replace(/[\\/:*?"<>|]/g, '_') + '-检查报告.md';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast('已导出报告（.md）');
+  } catch(e){ toast('导出失败：' + e.message); }
 }
 
 /* ---------- 模型设置 ---------- */
