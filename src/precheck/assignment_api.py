@@ -1085,6 +1085,27 @@ body.over{outline:2px dashed var(--accent);outline-offset:-8px}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.09);border-radius:8px;border:3px solid transparent;background-clip:padding-box}
 html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16);background-clip:padding-box}
+
+.sev-legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:11.5px;color:var(--dim2);margin:8px 0 2px}
+.sev-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:middle}
+.sev-legend i.bad{background:var(--red)}
+.sev-legend i.mid{background:var(--amber)}
+.sev-legend i.ok{background:var(--green)}
+.bar-val.bad{color:var(--red);font-weight:600}
+.bar-val.mid{color:var(--amber);font-weight:600}
+.bar-val.ok{color:var(--green);font-weight:600}
+.advice-card{border-left:3px solid var(--line)}
+.advice-card.bad{border-left-color:var(--red);background:rgba(240,100,95,.05)}
+.advice-card.mid{border-left-color:var(--amber);background:rgba(226,180,75,.05)}
+.advice-card.ok{border-left-color:var(--green);background:rgba(79,199,155,.05)}
+.advice-card.bad .ico{background:rgba(240,100,95,.14);color:var(--red)}
+.advice-card.mid .ico{background:rgba(226,180,75,.14);color:var(--amber)}
+.advice-card.ok .ico{background:rgba(79,199,155,.14);color:var(--green)}
+.stat-card{border-top:2px solid transparent}
+.stat-card.loss{border-top-color:var(--red)}
+.stat-card.warn{border-top-color:var(--amber)}
+.stat-card.ok{border-top-color:var(--green)}
+.stat-card.total{border-top-color:var(--blue)}
 </style>
 </head>
 <body>
@@ -1536,6 +1557,16 @@ function riskBadge(r){
   return '<span class="badge ' + cls + '">' + esc(r || '低') + '</span>';
 }
 
+function sevOf(rate){ return (rate >= 50) ? 'bad' : (rate >= 20) ? 'mid' : 'ok'; }
+function passSev(rate){ return (rate >= 80) ? 'ok' : (rate >= 60) ? 'mid' : 'bad'; }
+function adviceSev(it){
+  const mr = it.missing_rate || 0, pr = it.partial_rate || 0;
+  if (mr >= 50) return 'bad';
+  if (pr >= 50 || mr + pr >= 30) return 'mid';
+  return 'ok';
+}
+function colorOf(sev){ return sev === 'bad' ? 'var(--red)' : sev === 'mid' ? 'var(--amber)' : 'var(--green)'; }
+
 function renderReportInto(box, j){
   const s = j.summary || {};
   const total = s.students || 0, failed = s.failed || 0, avg = s.avg_pass_rate || 0;
@@ -1546,18 +1577,20 @@ function renderReportInto(box, j){
   let html = '<div class="stats">' +
     '<div class="stat-card total"><div class="n">' + total + '</div><div class="l">参与检查稿件</div></div>' +
     '<div class="stat-card ' + (avg >= 80 ? 'ok' : avg >= 60 ? 'warn' : 'loss') + '"><div class="n">' + avg + '%</div><div class="l">平均达标率</div></div>' +
-    '<div class="stat-card loss"><div class="n">' + high + '</div><div class="l">高风险（硬性缺失）</div></div>' +
+    '<div class="stat-card ' + (high > 0 ? 'loss' : 'ok') + '"><div class="n">' + high + '</div><div class="l">高风险（硬性缺失）</div></div>' +
     '<div class="stat-card ok"><div class="n">' + reqCount + '</div><div class="l">要求条目' + (answerPoints ? '（答案要点 ' + answerPoints + '）' : '') + '</div></div>' +
   '</div>';
+  html += '<div class="sev-legend"><span><i class="bad"></i>红：需重点关注</span><span><i class="mid"></i>橙：需要留意</span><span><i class="ok"></i>绿：基本达标</span></div>';
 
   // 按题目：错误人数（对错模式）
   if (s.questions && s.questions.length){
     html += '<div class="card" style="margin-top:14px"><h3>按题目：错误人数</h3><div class="bars">';
     s.questions.forEach(q => {
       const rate = q.error_rate || 0;
+      const qc = sevOf(rate);
       html += '<div class="bar-row"><div class="bar-label">' + esc(q.label) + '</div>' +
-        '<div class="bar-track"><div class="bar-fill ' + (rate >= 60 ? '' : rate >= 30 ? 'warn' : 'ok') + '" style="width:' + rate + '%"></div></div>' +
-        '<div class="bar-val">' + (q.wrong || 0) + '/' + (q.total || total) + '</div></div>';
+        '<div class="bar-track"><div class="bar-fill ' + qc + '" style="width:' + rate + '%"></div></div>' +
+        '<div class="bar-val ' + qc + '">' + (q.wrong || 0) + '/' + (q.total || total) + '</div></div>';
     });
     html += '</div></div>';
   }
@@ -1568,11 +1601,11 @@ function renderReportInto(box, j){
     html += '<div class="bars">';
     items.slice(0, 8).forEach((it, i) => {
       const rate = it.error_rate || 0;
-      const cls = (it.missing_rate || 0) >= 50 ? '' : (rate >= 30 ? 'warn' : 'ok');
+      const cls = sevOf(rate);
       html += '<div class="bar-row"><div class="bar-label" title="' + esc(it.desc) + '">' + (i + 1) + '. ' + esc(it.desc) +
         '<span class="tag">' + esc(TYPE_LABEL[it.type] || it.type) + '</span></div>' +
         '<div class="bar-track"><div class="bar-fill ' + cls + '" style="width:' + rate + '%"></div></div>' +
-        '<div class="bar-val">' + rate + '%</div></div>';
+        '<div class="bar-val ' + cls + '">' + rate + '%</div></div>';
       html += '<div class="advice-line">缺 ' + (it.missing || 0) + '/' + total + '，部分 ' + (it.partial || 0) + '/' + total + ' · ' + esc(it.advice || '') + '</div>';
     });
     html += '</div>';
@@ -1582,15 +1615,16 @@ function renderReportInto(box, j){
   html += '<div class="card"><h3>按类型看薄弱环节</h3>';
   types.forEach(t => {
     const v = t.avg_error_rate || 0;
+    const tc = sevOf(v);
     html += '<div class="type-row"><div>' + esc(TYPE_LABEL[t.type] || t.type) + ' <span style="color:var(--dim2)">(' + t.count + ')</span></div>' +
-      '<div class="bar-track"><div class="bar-fill ' + (v >= 60 ? '' : v >= 30 ? 'warn' : 'ok') + '" style="width:' + v + '%"></div></div>' +
-      '<div class="bar-val">' + v + '%</div></div>';
+      '<div class="bar-track"><div class="bar-fill ' + tc + '" style="width:' + v + '%"></div></div>' +
+      '<div class="bar-val ' + tc + '">' + v + '%</div></div>';
   });
   html += '<h3 style="margin-top:20px">学生排名（达标率）</h3>';
   ranking.slice(0, 10).forEach(st => {
     html += '<div class="rank-row ' + (st.rank === 1 ? 'top1' : '') + '"><div class="rank-no">' + st.rank + '</div>' +
       '<div class="rank-name" title="' + esc(st.name) + '">' + esc(st.name) + '</div>' +
-      '<div class="bar-track"><div class="bar-fill ' + ((st.pass_rate || 0) >= 80 ? 'ok' : (st.pass_rate || 0) >= 50 ? 'warn' : '') + '" style="width:' + (st.pass_rate || 0) + '%"></div></div>' +
+      '<div class="bar-track"><div class="bar-fill ' + passSev(st.pass_rate || 0) + '" style="width:' + (st.pass_rate || 0) + '%"></div></div>' +
       '<div>' + riskBadge(st.risk) + '</div></div>';
   });
   html += '</div></div>';
@@ -1600,11 +1634,12 @@ function renderReportInto(box, j){
   if (weak.length){
     html += '<div class="advice-cards">';
     weak.forEach(it => {
-      html += '<div class="advice-card"><div class="ico">!</div><div><b>' + esc(it.desc) + '</b><br>错误率 ' + it.error_rate +
+      const ac = adviceSev(it);
+      html += '<div class="advice-card ' + ac + '"><div class="ico">' + (ac === 'ok' ? '✓' : '!') + '</div><div><b>' + esc(it.desc) + '</b><br>错误率 ' + it.error_rate +
         '%（缺 ' + (it.missing || 0) + '/' + total + '） · ' + esc(it.advice || '') + '</div></div>';
     });
     html += '</div>';
-  } else html += '<div class="sec-note">所有条目均达标。</div>';
+  } else html += '<div class="sec-note" style="color:var(--green)">所有条目均达标。</div>';
   if (failed) html += '<div class="sec-note" style="margin-top:12px">有 ' + failed + ' 份解析失败，未计入统计。</div>';
   html += '</div>';
   // 相似度互查
@@ -1612,13 +1647,13 @@ function renderReportInto(box, j){
     const sim = s.similarity;
     html += '<div class="card" style="margin-top:14px"><h3>班级相似度互查 · ' + esc(sim.note || '') + '</h3>';
     if (!(sim.pairs || []).length){
-      html += '<div class="sec-note" style="margin:0">没有发现相似度超过 ' + (sim.threshold || 0.6) + ' 的作业对。</div>';
+      html += '<div class="sec-note" style="margin:0;color:var(--green)">没有发现相似度超过 ' + (sim.threshold || 0.6) + ' 的作业对。</div>';
     } else {
       html += '<div class="sec-note">引擎：' + esc(sim.engine || '') + ' · 阈值 ' + sim.threshold + '（统计相似度只作线索，请人工复核）</div>';
       html += '<table style="width:100%;border-collapse:collapse;font-size:12.5px">';
       html += '<tr><th style="text-align:left;padding:6px 8px;color:var(--dim2)">学生 A</th><th style="text-align:left;padding:6px 8px;color:var(--dim2)">学生 B</th><th style="text-align:left;padding:6px 8px;color:var(--dim2)">相似度</th></tr>';
       sim.pairs.slice(0, 10).forEach(pr => {
-        html += '<tr><td style="padding:6px 8px;border-top:1px solid var(--line)">' + esc(pr.a) + '</td><td style="padding:6px 8px;border-top:1px solid var(--line)">' + esc(pr.b) + '</td><td style="padding:6px 8px;border-top:1px solid var(--line)"><b>' + Math.round(pr.similarity * 100) + '%</b></td></tr>';
+        html += '<tr><td style="padding:6px 8px;border-top:1px solid var(--line)">' + esc(pr.a) + '</td><td style="padding:6px 8px;border-top:1px solid var(--line)">' + esc(pr.b) + '</td><td style="padding:6px 8px;border-top:1px solid var(--line)"><b style="color:' + colorOf(pr.similarity >= 0.8 ? 'bad' : pr.similarity >= 0.6 ? 'mid' : 'ok') + '">' + Math.round(pr.similarity * 100) + '%</b></td></tr>';
       });
       html += '</table>';
     }
@@ -1629,11 +1664,11 @@ function renderReportInto(box, j){
     const hyg = s.hygiene;
     html += '<div class="card" style="margin-top:14px"><h3>写作规范检查（确定性规则）</h3>';
     if (!(hyg.with_issues || []).length){
-      html += '<div class="sec-note" style="margin:0">未发现占位符或明显标点混用。</div>';
+      html += '<div class="sec-note" style="margin:0;color:var(--green)">未发现占位符或明显标点混用。</div>';
     } else {
       hyg.with_issues.forEach(r => {
         const detail = (r.findings || []).map(f => f.kind + '：' + f.detail).join('；');
-        html += '<div class="advice-card" style="margin-bottom:8px"><div class="ico">!</div><div><b>' + esc(r.name) + '</b><br>' + esc(detail) + '</div></div>';
+        html += '<div class="advice-card mid" style="margin-bottom:8px"><div class="ico">!</div><div><b>' + esc(r.name) + '</b><br>' + esc(detail) + '</div></div>';
       });
     }
     html += '</div>';
