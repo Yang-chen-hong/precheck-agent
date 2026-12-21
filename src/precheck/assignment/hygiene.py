@@ -16,14 +16,35 @@ _PLACEHOLDER = re.compile(
 _MIXED_PUNCT = re.compile(r"[\u4e00-\u9fff][,.;:?!]")
 
 
+def _should_skip(line: str) -> bool:
+    """参考文献、公式/LaTeX、链接等行本来就多用英文标点，不参与混用统计。"""
+    s = line.strip()
+    if not s:
+        return True
+    if re.match(r"^\[\d+\]", s):
+        return True
+    low = s.lower()
+    if any(tok in low for tok in ("http", "doi", "et al", "www.", "j]", "m]", "c]", "r]")):
+        return True
+    if "$" in s or "\\" in s or "_{" in s or "^{" in s:
+        return True
+    ascii_n = len(re.findall(r"[0-9A-Za-z]", s))
+    cjk_n = len(re.findall(r"[\u4e00-\u9fff]", s))
+    return ascii_n > 2 * cjk_n + 8
+
+
 def check_text(text: str) -> dict[str, Any]:
-    """返回一条稿件的规范问题。"""
+    """返回一条稿件的规范问题（参考文献/公式行不参与标点混用统计）。"""
     text = text or ""
     placeholders: dict[str, int] = {}
     for match in _PLACEHOLDER.finditer(text):
         token = match.group(0).lower()
         placeholders[token] = placeholders.get(token, 0) + 1
-    mixed = _MIXED_PUNCT.findall(text)
+    mixed: list[str] = []
+    for line in text.splitlines():
+        if _should_skip(line):
+            continue
+        mixed.extend(_MIXED_PUNCT.findall(line))
     findings: list[dict[str, Any]] = []
     if placeholders:
         detail = "、".join(f"{k}×{v}" for k, v in sorted(placeholders.items(), key=lambda x: -x[1]))
