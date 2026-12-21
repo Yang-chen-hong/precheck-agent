@@ -49,7 +49,7 @@ def _write(project: dict[str, Any]) -> None:
 
 
 def create_project(
-    name: str, requirement_text: str, answer_key: str = ""
+    name: str, requirement_text: str, answer_key: str = "", checks: list[str] | None = None
 ) -> dict[str, Any]:
     name = (name or "").strip() or "未命名项目"
     project = {
@@ -59,6 +59,7 @@ def create_project(
         "updated_at": _now(),
         "requirement_text": requirement_text or "",
         "answer_key": answer_key or "",
+        "checks": checks or ["completeness"],
         "runs": [],
     }
     _write(project)
@@ -118,6 +119,8 @@ def update_project(pid: str, **fields: Any) -> dict[str, Any] | None:
     for key in ("name", "requirement_text", "answer_key"):
         if key in fields and fields[key] is not None:
             project[key] = str(fields[key])[:160 if key == "name" else 100000]
+    if fields.get("checks") is not None:
+        project["checks"] = list(fields["checks"])
     _write(project)
     return project
 

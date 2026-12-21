@@ -23,6 +23,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from .assignment import DocumentParseError, parse_document, run_check
 from .assignment.batch import check_batch, render_class_report, summarize
+from .assignment.similarity import find_similar, render_similarity_md
+from .assignment.hygiene import render_hygiene_md, summarize_hygiene
 from . import teacher_store
 from .assignment.learning_loop import run_learning_loop
 from .assignment.reminders import parse_deadline
@@ -600,6 +602,16 @@ async def api_teacher_parse_document(file: UploadFile = File(...)):
 # ---------- 教师端：项目化管理（要求 + 检查历史） ----------
 
 
+_TEACHER_CHECK_IDS = ("completeness", "answer", "similarity", "hygiene")
+
+
+def _parse_checks(raw: str) -> list[str]:
+    """把逗号分隔的模块列表规范化；缺省为只做「完整性」。"""
+    picked = [x.strip() for x in (raw or "").split(",") if x.strip()]
+    picked = [x for x in picked if x in _TEACHER_CHECK_IDS]
+    return picked or ["completeness"]
+
+
 @router.get("/api/teacher/projects")
 def api_teacher_projects():
     return {"ok": True, "projects": teacher_store.list_projects()}
@@ -610,10 +622,13 @@ async def api_teacher_project_create(
     name: str = Form(""),
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
+    checks: str = Form(""),
 ):
     if not requirement_text.strip():
         return JSONResponse({"ok": False, "error": "请填写老师的要求"}, status_code=400)
-    project = teacher_store.create_project(name, requirement_text, answer_key)
+    project = teacher_store.create_project(
+        name, requirement_text, answer_key, checks=_parse_checks(checks)
+    )
     return {"ok": True, "project": teacher_store._brief(project)}
 
 
@@ -623,10 +638,11 @@ async def api_teacher_project_update(
     name: str = Form(""),
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
+    checks: str = Form(""),
 ):
     if teacher_store.get_project(pid) is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
-    fields: dict = {"answer_key": answer_key}
+    fields: dict = {"answer_key": answer_key, "checks": _parse_checks(checks)}
     if name.strip():
         fields["name"] = name
     if requirement_text.strip():
@@ -680,11 +696,13 @@ async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = Fi
             {"ok": False, "error": "没有可解析的稿件", "failures": failures}, status_code=400
         )
 
+    checks = project.get("checks") or ["completeness"]
+    answer_key_text = project.get("answer_key", "") if "answer" in checks else ""
     try:
         rubric, results, dropped = await check_batch(
             project.get("requirement_text", ""),
             pairs,
-            answer_key_text=project.get("answer_key", ""),
+            answer_key_text=answer_key_text,
         )
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
@@ -692,7 +710,17 @@ async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = Fi
 
     summary = summarize(rubric, results)
     summary["failed"] = summary.get("failed", 0) + len(failures)
+    summary["checks"] = checks
+    texts = dict(pairs)
+    if "similarity" in checks:
+        summary["similarity"] = find_similar(texts)
+    if "hygiene" in checks:
+        summary["hygiene"] = summarize_hygiene(texts)
     report_md = render_class_report(summary)
+    if "similarity" in checks:
+        report_md += "\n\n" + render_similarity_md(summary["similarity"])
+    if "hygiene" in checks:
+        report_md += "\n\n" + render_hygiene_md(summary["hygiene"])
     report_html = _render_markdown(report_md)
     teacher_store.save_run(pid, summary, report_md, report_html)
     return {
@@ -900,6 +928,11 @@ body.over{outline:2px dashed var(--accent);outline-offset:-8px}
 .mrow label{margin:0 !important}
 .mrow .btn{padding:5px 10px;font-size:12px;flex:none}
 .mhint{font-size:11px;color:var(--dim2);margin-top:4px;min-height:15px}
+.checks{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 2px}
+.checks label{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--fg);
+  padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg2);cursor:pointer}
+.checks input{width:auto;margin:0}
+@media(max-width:600px){.checks{grid-template-columns:1fr}}
 .mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .mfoot .primary{background:var(--accent);color:#0A0B0E;border:0;border-radius:9px;padding:10px 22px;font-weight:650;cursor:pointer;font-size:13.5px}
 .mfoot .primary:disabled{opacity:.5}
@@ -1025,6 +1058,13 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
     <div class="mrow"><label>参考答案 / 要点（可选）</label><button type="button" class="btn" id="mKeyPick">从文件选择</button><input type="file" id="mKeyFile" accept=".docx,.pdf,.md,.txt" hidden></div>
     <textarea id="mKey" placeholder="例：需求分析应包含功能需求与非功能需求；数据库设计要给出 E-R 图与主要表结构…"></textarea>
     <div class="mhint" id="mKeyHint"></div>
+    <div class="mrow"><label>检查模块</label></div>
+    <div class="checks" id="mChecks">
+      <label><input type="checkbox" id="chkComplete" checked disabled> 完整性（要求条目逐条核对）</label>
+      <label><input type="checkbox" id="chkAnswer"> 对错（参考答案要点对照）</label>
+      <label><input type="checkbox" id="chkSim"> 班级相似度互查（开放式作业）</label>
+      <label><input type="checkbox" id="chkHyg"> 写作规范（占位符 / 标点混用）</label>
+    </div>
     <div class="mfoot">
       <button class="btn" id="mCancel">取消</button>
       <button class="primary" id="mOk">创建</button>
@@ -1180,6 +1220,11 @@ function openModal(editing){
   $('mKey').value = p ? (p.answer_key || '') : '';
   $('mReqHint').textContent = '';
   $('mKeyHint').textContent = '';
+  const checks = (p && p.checks) || ['completeness'];
+  $('chkComplete').checked = true;
+  $('chkAnswer').checked = checks.includes('answer');
+  $('chkSim').checked = checks.includes('similarity');
+  $('chkHyg').checked = checks.includes('hygiene');
   $('mOk').textContent = p ? '保存' : '创建';
   $('mOk').disabled = false;
   $('modal').classList.add('on');
@@ -1226,6 +1271,11 @@ $('mOk').addEventListener('click', async () => {
   fd.append('name', name || '未命名项目');
   fd.append('requirement_text', req);
   fd.append('answer_key', key);
+  const picked = ['completeness'];
+  if ($('chkAnswer').checked) picked.push('answer');
+  if ($('chkSim').checked) picked.push('similarity');
+  if ($('chkHyg').checked) picked.push('hygiene');
+  fd.append('checks', picked.join(','));
   try {
     let j;
     if (EDITING){ j = await api('/api/teacher/projects/' + EDITING.id, { method:'POST', body: fd }); }
@@ -1363,6 +1413,37 @@ function renderReportInto(box, j){
   } else html += '<div class="sec-note">所有条目均达标。</div>';
   if (failed) html += '<div class="sec-note" style="margin-top:12px">有 ' + failed + ' 份解析失败，未计入统计。</div>';
   html += '</div>';
+  // 相似度互查
+  if (s.similarity){
+    const sim = s.similarity;
+    html += '<div class="card" style="margin-top:14px"><h3>班级相似度互查 · ' + esc(sim.note || '') + '</h3>';
+    if (!(sim.pairs || []).length){
+      html += '<div class="sec-note" style="margin:0">没有发现相似度超过 ' + (sim.threshold || 0.6) + ' 的作业对。</div>';
+    } else {
+      html += '<div class="sec-note">引擎：' + esc(sim.engine || '') + ' · 阈值 ' + sim.threshold + '（统计相似度只作线索，请人工复核）</div>';
+      html += '<table style="width:100%;border-collapse:collapse;font-size:12.5px">';
+      html += '<tr><th style="text-align:left;padding:6px 8px;color:var(--dim2)">学生 A</th><th style="text-align:left;padding:6px 8px;color:var(--dim2)">学生 B</th><th style="text-align:left;padding:6px 8px;color:var(--dim2)">相似度</th></tr>';
+      sim.pairs.slice(0, 10).forEach(pr => {
+        html += '<tr><td style="padding:6px 8px;border-top:1px solid var(--line)">' + esc(pr.a) + '</td><td style="padding:6px 8px;border-top:1px solid var(--line)">' + esc(pr.b) + '</td><td style="padding:6px 8px;border-top:1px solid var(--line)"><b>' + Math.round(pr.similarity * 100) + '%</b></td></tr>';
+      });
+      html += '</table>';
+    }
+    html += '</div>';
+  }
+  // 写作规范
+  if (s.hygiene){
+    const hyg = s.hygiene;
+    html += '<div class="card" style="margin-top:14px"><h3>写作规范检查（确定性规则）</h3>';
+    if (!(hyg.with_issues || []).length){
+      html += '<div class="sec-note" style="margin:0">未发现占位符或明显标点混用。</div>';
+    } else {
+      hyg.with_issues.forEach(r => {
+        const detail = (r.findings || []).map(f => f.kind + '：' + f.detail).join('；');
+        html += '<div class="advice-card" style="margin-bottom:8px"><div class="ico">!</div><div><b>' + esc(r.name) + '</b><br>' + esc(detail) + '</div></div>';
+      });
+    }
+    html += '</div>';
+  }
   if (j.report_html){
     html += '<details class="fullreport"><summary>查看完整报告（Markdown 渲染版）</summary><div class="report">' + j.report_html + '</div></details>';
   }

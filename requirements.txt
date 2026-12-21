@@ -12,3 +12,4 @@ pypdf>=4.0
 fsrs>=5.0
 rapidfuzz>=3.0
 PyYAML>=6.0
+datasketch>=1.6
