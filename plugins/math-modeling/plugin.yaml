@@ -7,6 +7,7 @@ tools:
   - read_docx_headings
   - check_filename_rules
   - check_modeling_sections
+default_checks: [answer, hygiene]
 components:
   knowledge: knowledge/math_modeling.md
   rules: rules/checklist.yaml

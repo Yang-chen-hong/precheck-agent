@@ -59,7 +59,7 @@ USER_PROMPT_TEMPLATE = """请把下面的作业要求拆成条目。
   "deadline": "2026-10-20 或空字符串"
 }}
 
-【作业要求原文】
+{plugin_context}【作业要求原文】
 ---
 {requirement_text}
 ---
@@ -79,6 +79,8 @@ async def extract_requirement(
     requirement_text: str,
     *,
     max_retries: int = 1,
+    plugin_context: str = "",
+    plugin_name: str = "",
 ) -> tuple[Rubric, list[dict[str, Any]]]:
     """抽取 rubric。
 
@@ -100,7 +102,12 @@ async def extract_requirement(
         logger.warning("要求文档过长（%d 字），将被截断到 20000 字", len(text))
         text = text[:20000]
 
-    prompt = USER_PROMPT_TEMPLATE.format(requirement_text=text)
+    plugin_section = (
+        f"【专业背景（来自插件：{plugin_name or plugin_context[:20]}）】\n{plugin_context.strip()}\n\n"
+        if plugin_context.strip()
+        else ""
+    )
+    prompt = USER_PROMPT_TEMPLATE.format(requirement_text=text, plugin_context=plugin_section)
     last_error = ""
 
     for attempt in range(max_retries + 1):
@@ -110,13 +117,13 @@ async def extract_requirement(
             last_error = "输出不是合法 JSON"
             logger.warning("要求抽取第 %d 次失败：%s", attempt + 1, last_error)
             if attempt < max_retries:
-                prompt = REPAIR_PROMPT.format(error=last_error)
+                prompt = prompt.replace("现在输出 JSON。", "") + REPAIR_PROMPT.format(error=last_error)
             continue
 
         if not isinstance(payload.get("items"), list):
             last_error = "缺少 items 数组"
             if attempt < max_retries:
-                prompt = REPAIR_PROMPT.format(error=last_error)
+                prompt = prompt.replace("现在输出 JSON。", "") + REPAIR_PROMPT.format(error=last_error)
             continue
 
         rubric, dropped = parse_rubric(payload)

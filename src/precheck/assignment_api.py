@@ -681,6 +681,7 @@ async def api_teacher_project_create(
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
     checks: str | None = Form(None),
+    plugin: str = Form(""),
 ):
     if not requirement_text.strip():
         return JSONResponse({"ok": False, "error": "请填写老师的要求"}, status_code=400)
@@ -689,8 +690,13 @@ async def api_teacher_project_create(
         return JSONResponse({"ok": False, "error": "请至少勾选一个检查模块"}, status_code=400)
     if "answer" in picked and not answer_key.strip():
         return JSONResponse({"ok": False, "error": "勾选了「对错」，请先填写或选择参考答案"}, status_code=400)
+    if plugin:
+        from .plugins import get_plugin
+
+        if get_plugin(plugin) is None:
+            return JSONResponse({"ok": False, "error": "未知的专业插件"}, status_code=400)
     project = teacher_store.create_project(
-        name, requirement_text, answer_key, checks=picked
+        name, requirement_text, answer_key, checks=picked, plugin=plugin
     )
     return {"ok": True, "project": teacher_store._brief(project)}
 
@@ -702,6 +708,7 @@ async def api_teacher_project_update(
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
     checks: str | None = Form(None),
+    plugin: str = Form(""),
 ):
     current = teacher_store.get_project(pid)
     if current is None:
@@ -711,7 +718,12 @@ async def api_teacher_project_update(
         return JSONResponse({"ok": False, "error": "请至少勾选一个检查模块"}, status_code=400)
     if "answer" in picked and not answer_key.strip():
         return JSONResponse({"ok": False, "error": "勾选了「对错」，请先填写或选择参考答案"}, status_code=400)
-    fields: dict = {"answer_key": answer_key, "checks": picked}
+    if plugin:
+        from .plugins import get_plugin
+
+        if get_plugin(plugin) is None:
+            return JSONResponse({"ok": False, "error": "未知的专业插件"}, status_code=400)
+    fields: dict = {"answer_key": answer_key, "checks": picked, "plugin": plugin}
     if name.strip():
         fields["name"] = name
     if requirement_text.strip():
@@ -766,6 +778,23 @@ async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = Fi
     if "answer" in checks and not answer_key_text.strip():
         return JSONResponse({"ok": False, "error": "勾选了「对错」，但项目里没有参考答案"}, status_code=400)
     use_answer = bool(answer_key_text.strip())
+    plugin_context, plugin_name = "", ""
+    plugin_id = project.get("plugin") or ""
+    if plugin_id:
+        try:
+            from .plugins import extra_tools, get_plugin  # noqa: F401
+
+            plugin = get_plugin(plugin_id) or {}
+            plugin_name = str(plugin.get("name") or plugin_id)
+            knowledge_path = (plugin.get("components") or {}).get("knowledge", "")
+            if knowledge_path:
+                import pathlib as _pathlib
+
+                kp = _pathlib.Path(knowledge_path)
+                if kp.exists():
+                    plugin_context = kp.read_text(encoding="utf-8")[:2500]
+        except Exception:  # noqa: BLE001
+            plugin_context, plugin_name = "", ""
     if use_requirement or use_answer:
         try:
             rubric, results, dropped = await check_batch(
@@ -773,6 +802,8 @@ async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = Fi
                 pairs,
                 answer_key_text=answer_key_text,
                 use_requirement=use_requirement,
+                plugin_context=plugin_context,
+                plugin_name=plugin_name,
             )
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1011,6 +1042,8 @@ body.over{outline:2px dashed var(--accent);outline-offset:-8px}
 .mcard input,.mcard textarea{width:100%;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:13.5px/1.7 inherit;outline:none}
 .mcard input:focus,.mcard textarea:focus{border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-bg)}
 .mcard textarea{min-height:110px;resize:vertical}
+.mcard select{width:100%;background:var(--bg2);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px 12px;font:13.5px/1.7 inherit;outline:none}
+.mcard select:focus{border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-bg)}
 .mrow{display:flex;align-items:center;justify-content:space-between;margin:12px 0 6px;gap:8px}
 .mrow label{margin:0 !important}
 .mrow .btn{padding:5px 10px;font-size:12px;flex:none}
@@ -1145,6 +1178,9 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
     <div class="mrow"><label>参考答案 / 要点（可选）</label><button type="button" class="btn" id="mKeyPick">从文件选择</button><input type="file" id="mKeyFile" accept=".docx,.pdf,.md,.txt" hidden></div>
     <textarea id="mKey" placeholder="例：需求分析应包含功能需求与非功能需求；数据库设计要给出 E-R 图与主要表结构…"></textarea>
     <div class="mhint" id="mKeyHint"></div>
+    <div class="mrow"><label>专业插件</label></div>
+    <select id="mPlugin"></select>
+    <div class="mhint" id="mPluginHint"></div>
     <div class="mrow"><label>检查模块</label></div>
     <div class="checks" id="mChecks">
       <label><input type="checkbox" id="chkComplete" checked> 完整性（要求条目逐条核对）</label>
@@ -1182,7 +1218,7 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
 
 <script>
 const $ = (id) => document.getElementById(id);
-let PROJECTS = [], CUR = null, TAB = 'check', DROP_FILES = [], PROGRESS = 0, EDITING = null;
+let PROJECTS = [], PLUGINS = [], CUR = null, TAB = 'check', DROP_FILES = [], PROGRESS = 0, EDITING = null;
 
 const TYPE_LABEL = {content:'内容/论点', format:'格式/排版', quantity:'数量/字数', cite:'引用/参考文献', other:'其他'};
 
@@ -1226,6 +1262,35 @@ async function api(url, opts){
   if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 }
+
+/* ---------- 专业插件 ---------- */
+async function loadPlugins(){
+  try { const j = await api('/api/plugins'); PLUGINS = j.plugins || []; } catch(e){ PLUGINS = []; }
+  const sel = $('mPlugin');
+  if (sel){
+    sel.innerHTML = '<option value="">通用（只按老师要求检查）</option>' +
+      PLUGINS.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) +
+        (p.majors && p.majors.length ? '（' + esc(p.majors.join('、')) + '）' : '') + '</option>').join('');
+  }
+}
+function pluginDefaults(pid){
+  const p = PLUGINS.find(x => x.id === pid);
+  return (p && p.default_checks && p.default_checks.length) ? p.default_checks : ['completeness'];
+}
+function applyChecks(checks){
+  $('chkComplete').checked = checks.includes('completeness');
+  $('chkAnswer').checked = checks.includes('answer');
+  $('chkSim').checked = checks.includes('similarity');
+  $('chkHyg').checked = checks.includes('hygiene');
+}
+function pluginHint(pid){
+  const p = PLUGINS.find(x => x.id === pid);
+  $('mPluginHint').textContent = p ? (p.description || '') : '不选插件：只按老师的要求抽取条目检查（通用）';
+}
+$('mPlugin').addEventListener('change', () => {
+  pluginHint($('mPlugin').value);
+  applyChecks(pluginDefaults($('mPlugin').value));
+});
 
 /* ---------- 项目列表 ---------- */
 async function loadProjects(){
@@ -1280,7 +1345,8 @@ function renderProject(){
   $('pName').textContent = CUR.name;
   const runs = CUR.runs || [];
   $('pMeta').textContent = '创建于 ' + (CUR.created_at || '—') + ' · ' + runs.length + ' 次检查' +
-    (runs.length ? ' · 最近 ' + runs[runs.length-1].at : '');
+    (runs.length ? ' · 最近 ' + runs[runs.length-1].at : '') +
+    (CUR.plugin ? ' · 插件：' + ((PLUGINS.find(x => x.id === CUR.plugin) || {}).name || CUR.plugin) : '');
   $('reqText').textContent = CUR.requirement_text || '（空）';
   $('keyText').textContent = CUR.answer_key || '（没填参考答案；只判「符不符合要求」）';
   selectTab(TAB);
@@ -1307,7 +1373,9 @@ function openModal(editing){
   $('mKey').value = p ? (p.answer_key || '') : '';
   $('mReqHint').textContent = '';
   $('mKeyHint').textContent = '';
-  const checks = (p && p.checks) || ['completeness'];
+  $('mPlugin').value = p ? (p.plugin || '') : '';
+  pluginHint($('mPlugin').value);
+  const checks = (p && p.checks) || pluginDefaults($('mPlugin').value);
   $('chkComplete').checked = checks.includes('completeness');
   $('chkAnswer').checked = checks.includes('answer');
   $('chkSim').checked = checks.includes('similarity');
@@ -1358,6 +1426,7 @@ $('mOk').addEventListener('click', async () => {
   fd.append('name', name || '未命名项目');
   fd.append('requirement_text', req);
   fd.append('answer_key', key);
+  fd.append('plugin', $('mPlugin').value);
   const picked = [];
   if ($('chkComplete').checked) picked.push('completeness');
   if ($('chkAnswer').checked) picked.push('answer');
@@ -1610,7 +1679,7 @@ $('llmTest').addEventListener('click', async () => {
   } catch(err){ m.textContent = '失败：' + err.message; m.style.color = 'var(--red)'; }
 });
 
-loadProjects().then(() => showMain());
+loadPlugins().then(() => loadProjects()).then(() => showMain());
 </script>
 </body></html>
 """

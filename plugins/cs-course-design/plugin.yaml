@@ -17,6 +17,7 @@ tools:
   - get_semantic_verdicts
   - reset_session
   - list_plugins
+default_checks: [completeness, hygiene]
 components:
   knowledge: knowledge/cs_course_design.md
   rules: rules/checklist.yaml

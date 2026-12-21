@@ -8,6 +8,7 @@ tools:
   - check_filename_rules
   - check_lab_sections
   - check_lab_figures
+default_checks: [completeness, hygiene]
 components:
   knowledge: knowledge/lab_report.md
   rules: rules/checklist.yaml

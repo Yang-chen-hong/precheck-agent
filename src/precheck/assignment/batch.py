@@ -119,13 +119,17 @@ async def check_batch(
     answer_key_text: str = "",
     max_parallel: int = 3,
     use_requirement: bool = True,
+    plugin_context: str = "",
+    plugin_name: str = "",
 ) -> tuple[Rubric, list[dict[str, Any]], list[dict[str, Any]]]:
     """批量检查。返回 (rubric, results, dropped)。
 
     use_requirement=False 时不抽「老师要求」条目，只保留参考答案要点（用于「只勾对错」）。
     """
     if use_requirement and (requirement_text or "").strip():
-        rubric, dropped = await extract_requirement(requirement_text)
+        rubric, dropped = await extract_requirement(
+            requirement_text, plugin_context=plugin_context, plugin_name=plugin_name
+        )
         logger.info("批量：抽取完成 %d 条要求（%d 条被丢弃）", len(rubric.items), len(dropped))
     else:
         rubric, dropped = Rubric(items=[]), []

@@ -6,6 +6,7 @@ tools:
   - list_plugins
   - read_docx_headings
   - check_filename_rules
+default_checks: [completeness, hygiene]
 components:
   knowledge: knowledge/general.md
   rules: rules/checklist.yaml

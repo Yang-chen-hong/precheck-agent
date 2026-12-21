@@ -61,7 +61,15 @@ def list_plugins() -> list[dict[str, Any]]:
             items.append(
                 {
                     key: data.get(key)
-                    for key in ("id", "name", "majors", "description", "tools", "components")
+                    for key in (
+                        "id",
+                        "name",
+                        "majors",
+                        "description",
+                        "default_checks",
+                        "tools",
+                        "components",
+                    )
                 }
             )
     return items

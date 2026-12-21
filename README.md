@@ -201,3 +201,9 @@ $env:PRECHECK_PLUGIN='math-modeling'; .venv\Scripts\python.exe scripts\test_mcp.
 ```
 
 插件说明：`plugins/README.md`；创新点与设计：`assignment/docs/17-跨专业插件体系.md`。
+
+## 教师端选插件（12/21）
+
+教师端「新建/编辑项目」弹窗新增**专业插件**下拉：不选=通用（只按老师要求检查）；
+选专业插件后会自动带出该专业的默认检查模块（实验报告=完整性+规范，数学建模=对错+规范），
+批量检查时把该插件 `knowledge/` 的知识库带进“要求抽取”的提示词。
