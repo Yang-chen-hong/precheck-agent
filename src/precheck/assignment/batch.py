@@ -34,10 +34,13 @@ __all__ = [
 # ---------- 参考答案 → 要点条目 ----------
 
 REFERENCE_SYSTEM = """你是课程作业的参考答案解析器。把老师给的参考答案/要点拆成可逐条核对的要点。
-只输出 JSON：{"points":[{"point":"要点（一句话，可独立判断学生是否答到）","source_quote":"参考答案里的原文字符串"}]}
-规则：每条必须能独立判断；不要补充参考答案里没有的内容；原文找不到的不要输出。"""
+只输出 JSON：{"points":[{"question":"第1题","point":"要点（一句话，可独立判断学生是否答到）","source_quote":"参考答案里的原文字符串"}]}
+规则：
+1. 每条必须能独立判断；不要补充参考答案里没有的内容；原文找不到的不要输出。
+2. 要点属于某一题时，question 填「第 N 题」（如「第1题」）；参考答案按题号/编号组织；无法判断就填空字符串。
+3. 同一题有多个评分点就拆成多条，都带同一个 question。"""
 
-REFERENCE_USER = """把下面的参考答案拆成要点。
+REFERENCE_USER = """把下面的参考答案拆成要点（保留题号）。
 
 【参考答案】
 ---
@@ -84,10 +87,14 @@ async def extract_reference_points(answer_key_text: str) -> list[RubricItem]:
         elif isinstance(entry, dict):
             desc = str(entry.get("point") or entry.get("desc") or "").strip()
             quote = str(entry.get("source_quote") or desc).strip()
+            question = str(entry.get("question") or "").strip()
         else:
             continue
         if not desc:
             continue
+        qmatch = re.search(r"([0-9一二三四五六七八九十百]+)", question)
+        if qmatch and not desc.startswith("第"):
+            desc = f"第{qmatch.group(1)}题：{desc}"
         points.append(
             RubricItem(
                 id=f"K{len(points) + 1}",
@@ -111,10 +118,18 @@ async def check_batch(
     *,
     answer_key_text: str = "",
     max_parallel: int = 3,
+    use_requirement: bool = True,
 ) -> tuple[Rubric, list[dict[str, Any]], list[dict[str, Any]]]:
-    """批量检查。返回 (rubric, results, dropped)。"""
-    rubric, dropped = await extract_requirement(requirement_text)
-    logger.info("批量：抽取完成 %d 条要求（%d 条被丢弃）", len(rubric.items), len(dropped))
+    """批量检查。返回 (rubric, results, dropped)。
+
+    use_requirement=False 时不抽「老师要求」条目，只保留参考答案要点（用于「只勾对错」）。
+    """
+    if use_requirement and (requirement_text or "").strip():
+        rubric, dropped = await extract_requirement(requirement_text)
+        logger.info("批量：抽取完成 %d 条要求（%d 条被丢弃）", len(rubric.items), len(dropped))
+    else:
+        rubric, dropped = Rubric(items=[]), []
+        logger.info("批量：跳过「老师要求」抽取（未勾完整性）")
 
     if answer_key_text.strip():
         points = await extract_reference_points(answer_key_text)
@@ -161,6 +176,11 @@ def summarize(rubric: Rubric, results: list[dict[str, Any]]) -> dict[str, Any]:
     total = len(ok)
 
     by_item: dict[str, dict[str, Any]] = {}
+    q_slots: dict[str, dict[str, Any]] = {}
+    for item in rubric.items:
+        qm = re.match(r"^第\s*([0-9一二三四五六七八九十百]+)\s*题", item.desc or "")
+        if qm and item.id.startswith("K"):
+            q_slots.setdefault(qm.group(1), {"label": f"第{qm.group(1)}题", "wrong": 0, "missing": 0, "partial": 0})
     students: list[dict[str, Any]] = []
     for result in ok:
         report = result["result"].report
@@ -179,6 +199,7 @@ def summarize(rubric: Rubric, results: list[dict[str, Any]]) -> dict[str, Any]:
             "risk": report.risk_level(),
             "top_issues": [row.item.desc[:40] for row in actionable[:2]],
         })
+        student_wrong_q: set[str] = set()
         for row in report.rows:
             slot = by_item.setdefault(row.item.id, {
                 "id": row.item.id,
@@ -191,8 +212,20 @@ def summarize(rubric: Rubric, results: list[dict[str, Any]]) -> dict[str, Any]:
             })
             if row.judgement.verdict is Verdict.missing:
                 slot["missing"] += 1
+                qm = __import__("re").match(r"^第\s*([0-9一二三四五六七八九十百]+)\s*题", row.item.desc or "")
+                if qm and row.item.id.startswith("K"):
+                    qslot = q_slots.setdefault(qm.group(1), {"label": f"第{qm.group(1)}题", "wrong": 0, "missing": 0, "partial": 0})
+                    qslot["missing"] += 1
+                    student_wrong_q.add(qm.group(1))
             elif row.judgement.verdict is Verdict.partial:
                 slot["partial"] += 1
+                qm = __import__("re").match(r"^第\s*([0-9一二三四五六七八九十百]+)\s*题", row.item.desc or "")
+                if qm and row.item.id.startswith("K"):
+                    qslot = q_slots.setdefault(qm.group(1), {"label": f"第{qm.group(1)}题", "wrong": 0, "missing": 0, "partial": 0})
+                    qslot["partial"] += 1
+                    student_wrong_q.add(qm.group(1))
+        for qid in student_wrong_q:
+            q_slots[qid]["wrong"] += 1
 
     items = list(by_item.values())
     for slot in items:
@@ -227,6 +260,13 @@ def summarize(rubric: Rubric, results: list[dict[str, Any]]) -> dict[str, Any]:
     for student in students:
         risk_counts[student["risk"]] = risk_counts.get(student["risk"], 0) + 1
 
+    questions = []
+    for slot in q_slots.values():
+        slot["total"] = total
+        slot["error_rate"] = round(slot["wrong"] / total * 100, 1) if total else 0.0
+        questions.append(slot)
+    questions.sort(key=lambda q: (q["error_rate"], q["wrong"]), reverse=True)
+
     return {
         "students": total,
         "failed": len(results) - total,
@@ -238,6 +278,7 @@ def summarize(rubric: Rubric, results: list[dict[str, Any]]) -> dict[str, Any]:
         "rows": students,
         "ranking": ranked,
         "answer_points": len([i for i in rubric.items if i.id.startswith("K")]),
+        "questions": questions,
     }
 
 
@@ -250,8 +291,16 @@ def render_class_report(summary: dict[str, Any], *, top_n: int = 12) -> str:
     lines = [
         "# 班级作业检查报告",
         "",
-        f"参与检查 **{n}** 份｜要求 **{summary['requirement_count']}** 条"
-        + (f"（含参考答案要点 **{summary['answer_points']}** 条）" if summary.get("answer_points") else "")
+        f"参与检查 **{n}** 份｜"
+        + (
+            f"参考答案要点 **{summary['answer_points']}** 条"
+            if summary.get("answer_points")
+            and summary["requirement_count"] == summary["answer_points"]
+            else (
+                f"要求 **{summary['requirement_count']}** 条"
+                + (f"（含参考答案要点 **{summary['answer_points']}** 条）" if summary.get("answer_points") else "")
+            )
+        )
         + f"｜平均达标率 **{summary['avg_pass_rate']}%**｜风险分布 {summary['risk_counts']}"
         + (f"｜**{summary['failed']} 份检查失败**" if summary["failed"] else ""),
         "",
@@ -267,6 +316,17 @@ def render_class_report(summary: dict[str, Any], *, top_n: int = 12) -> str:
         )
     if not summary["items"]:
         lines.append("| — | （没有可统计的条目） | | | | | |")
+
+    if summary.get("questions"):
+        lines += [
+            "",
+            "### 按题目错误人数",
+            "",
+            "| 题目 | 错误人数 | 错误率 |",
+            "|---|---|---|",
+        ]
+        for q in summary["questions"]:
+            lines.append(f"| {q['label']} | {q['wrong']}/{n} | {q['error_rate']}% |")
 
     lines += [
         "",

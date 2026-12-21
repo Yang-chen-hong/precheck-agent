@@ -244,7 +244,7 @@ def _save_and_parse(upload: UploadFile, tmpdir: Path, prefix: str) -> str:
     target.write_bytes(upload.file.read())
     return parse_document(target)
 _SUBMISSION_SUFFIXES = {".md", ".txt", ".docx", ".pdf"}
-_ZIP_IGNORED_STEMS = {"requirement", "answer_key"}
+_ZIP_IGNORED_STEMS = {"requirement", "answer_key", "readme", "说明"}
 
 
 def _collect_submission_pairs(
@@ -662,11 +662,12 @@ async def api_teacher_parse_document(file: UploadFile = File(...)):
 _TEACHER_CHECK_IDS = ("completeness", "answer", "similarity", "hygiene")
 
 
-def _parse_checks(raw: str) -> list[str]:
-    """把逗号分隔的模块列表规范化；缺省为只做「完整性」。"""
-    picked = [x.strip() for x in (raw or "").split(",") if x.strip()]
-    picked = [x for x in picked if x in _TEACHER_CHECK_IDS]
-    return picked or ["completeness"]
+def _parse_checks(raw: str | None) -> list[str]:
+    """把逗号分隔的模块列表规范化；None=未传（旧客户端，默认完整性），空串=一个都没选。"""
+    if raw is None:
+        return ["completeness"]
+    picked = [x.strip() for x in raw.split(",") if x.strip()]
+    return [x for x in picked if x in _TEACHER_CHECK_IDS]
 
 
 @router.get("/api/teacher/projects")
@@ -679,12 +680,17 @@ async def api_teacher_project_create(
     name: str = Form(""),
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
-    checks: str = Form(""),
+    checks: str | None = Form(None),
 ):
     if not requirement_text.strip():
         return JSONResponse({"ok": False, "error": "请填写老师的要求"}, status_code=400)
+    picked = _parse_checks(checks)
+    if not picked:
+        return JSONResponse({"ok": False, "error": "请至少勾选一个检查模块"}, status_code=400)
+    if "answer" in picked and not answer_key.strip():
+        return JSONResponse({"ok": False, "error": "勾选了「对错」，请先填写或选择参考答案"}, status_code=400)
     project = teacher_store.create_project(
-        name, requirement_text, answer_key, checks=_parse_checks(checks)
+        name, requirement_text, answer_key, checks=picked
     )
     return {"ok": True, "project": teacher_store._brief(project)}
 
@@ -695,11 +701,17 @@ async def api_teacher_project_update(
     name: str = Form(""),
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
-    checks: str = Form(""),
+    checks: str | None = Form(None),
 ):
-    if teacher_store.get_project(pid) is None:
+    current = teacher_store.get_project(pid)
+    if current is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
-    fields: dict = {"answer_key": answer_key, "checks": _parse_checks(checks)}
+    picked = _parse_checks(checks) if checks is not None else (current.get("checks") or ["completeness"])
+    if not picked:
+        return JSONResponse({"ok": False, "error": "请至少勾选一个检查模块"}, status_code=400)
+    if "answer" in picked and not answer_key.strip():
+        return JSONResponse({"ok": False, "error": "勾选了「对错」，请先填写或选择参考答案"}, status_code=400)
+    fields: dict = {"answer_key": answer_key, "checks": picked}
     if name.strip():
         fields["name"] = name
     if requirement_text.strip():
@@ -749,26 +761,49 @@ async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = Fi
         )
 
     checks = project.get("checks") or ["completeness"]
+    use_requirement = "completeness" in checks
     answer_key_text = project.get("answer_key", "") if "answer" in checks else ""
-    try:
-        rubric, results, dropped = await check_batch(
-            project.get("requirement_text", ""),
-            pairs,
-            answer_key_text=answer_key_text,
-        )
-    except Exception as exc:  # noqa: BLE001
-        traceback.print_exc()
-        return JSONResponse({"ok": False, "error": f"批量检查失败：{exc}"}, status_code=500)
-
-    summary = summarize(rubric, results)
-    summary["failed"] = summary.get("failed", 0) + len(failures)
+    if "answer" in checks and not answer_key_text.strip():
+        return JSONResponse({"ok": False, "error": "勾选了「对错」，但项目里没有参考答案"}, status_code=400)
+    use_answer = bool(answer_key_text.strip())
+    if use_requirement or use_answer:
+        try:
+            rubric, results, dropped = await check_batch(
+                project.get("requirement_text", ""),
+                pairs,
+                answer_key_text=answer_key_text,
+                use_requirement=use_requirement,
+            )
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            return JSONResponse({"ok": False, "error": f"批量检查失败：{exc}"}, status_code=500)
+        summary = summarize(rubric, results)
+        summary["failed"] = summary.get("failed", 0) + len(failures)
+    else:
+        dropped = []
+        summary = {
+            "students": len(pairs),
+            "failed": len(failures),
+            "requirement_count": 0,
+            "avg_pass_rate": 0.0,
+            "risk_counts": {},
+            "items": [],
+            "type_rows": [],
+            "rows": [],
+            "ranking": [],
+            "answer_points": 0,
+            "questions": [],
+        }
     summary["checks"] = checks
     texts = dict(pairs)
     if "similarity" in checks:
         summary["similarity"] = find_similar(texts)
     if "hygiene" in checks:
         summary["hygiene"] = summarize_hygiene(texts)
-    report_md = render_class_report(summary)
+    if use_requirement or use_answer:
+        report_md = render_class_report(summary)
+    else:
+        report_md = "# 班级作业检查报告\n\n本次未勾选「完整性」或「对错」，仅做相似度/写作规范检查。\n"
     if "similarity" in checks:
         report_md += "\n\n" + render_similarity_md(summary["similarity"])
     if "hygiene" in checks:
@@ -1112,7 +1147,7 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
     <div class="mhint" id="mKeyHint"></div>
     <div class="mrow"><label>检查模块</label></div>
     <div class="checks" id="mChecks">
-      <label><input type="checkbox" id="chkComplete" checked disabled> 完整性（要求条目逐条核对）</label>
+      <label><input type="checkbox" id="chkComplete" checked> 完整性（要求条目逐条核对）</label>
       <label><input type="checkbox" id="chkAnswer"> 对错（参考答案要点对照）</label>
       <label><input type="checkbox" id="chkSim"> 班级相似度互查（开放式作业）</label>
       <label><input type="checkbox" id="chkHyg"> 写作规范（占位符 / 标点混用）</label>
@@ -1273,7 +1308,7 @@ function openModal(editing){
   $('mReqHint').textContent = '';
   $('mKeyHint').textContent = '';
   const checks = (p && p.checks) || ['completeness'];
-  $('chkComplete').checked = true;
+  $('chkComplete').checked = checks.includes('completeness');
   $('chkAnswer').checked = checks.includes('answer');
   $('chkSim').checked = checks.includes('similarity');
   $('chkHyg').checked = checks.includes('hygiene');
@@ -1323,10 +1358,13 @@ $('mOk').addEventListener('click', async () => {
   fd.append('name', name || '未命名项目');
   fd.append('requirement_text', req);
   fd.append('answer_key', key);
-  const picked = ['completeness'];
+  const picked = [];
+  if ($('chkComplete').checked) picked.push('completeness');
   if ($('chkAnswer').checked) picked.push('answer');
   if ($('chkSim').checked) picked.push('similarity');
   if ($('chkHyg').checked) picked.push('hygiene');
+  if (!picked.length){ toast('请至少勾选一个检查模块'); $('mOk').disabled = false; return; }
+  if (picked.includes('answer') && !key.trim()){ toast('勾选了「对错」，请先填写或选择参考答案'); $('mOk').disabled = false; return; }
   fd.append('checks', picked.join(','));
   try {
     let j;
@@ -1419,6 +1457,17 @@ function renderReportInto(box, j){
     '<div class="stat-card ok"><div class="n">' + reqCount + '</div><div class="l">要求条目' + (answerPoints ? '（答案要点 ' + answerPoints + '）' : '') + '</div></div>' +
   '</div>';
 
+  // 按题目：错误人数（对错模式）
+  if (s.questions && s.questions.length){
+    html += '<div class="card" style="margin-top:14px"><h3>按题目：错误人数</h3><div class="bars">';
+    s.questions.forEach(q => {
+      const rate = q.error_rate || 0;
+      html += '<div class="bar-row"><div class="bar-label">' + esc(q.label) + '</div>' +
+        '<div class="bar-track"><div class="bar-fill ' + (rate >= 60 ? '' : rate >= 30 ? 'warn' : 'ok') + '" style="width:' + rate + '%"></div></div>' +
+        '<div class="bar-val">' + (q.wrong || 0) + '/' + (q.total || total) + '</div></div>';
+    });
+    html += '</div></div>';
+  }
   html += '<div class="res-grid">';
   html += '<div class="card"><h3>错误排名 · 按「缺失 + 部分达标」人数</h3>';
   if (!items.length) html += '<div class="sec-note">没有可统计的条目</div>';
