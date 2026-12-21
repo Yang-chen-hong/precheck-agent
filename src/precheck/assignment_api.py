@@ -11,10 +11,12 @@ DeepTutor 那边只是把这套内核换了个宿主，逻辑一份。
 from __future__ import annotations
 
 import html
+import io
 import json
 import re
 import tempfile
 import traceback
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -241,6 +243,66 @@ def _save_and_parse(upload: UploadFile, tmpdir: Path, prefix: str) -> str:
     target = tmpdir / f"{prefix}{suffix}"
     target.write_bytes(upload.file.read())
     return parse_document(target)
+_SUBMISSION_SUFFIXES = {".md", ".txt", ".docx", ".pdf"}
+_ZIP_IGNORED_STEMS = {"requirement", "answer_key"}
+
+
+def _collect_submission_pairs(
+    submissions: list[UploadFile], tmpdir: Path, failures: list[dict[str, str]]
+) -> list[tuple[str, str]]:
+    """把上传的稿件展开：普通文件直接解析；zip 自动解压出里面的 docx/pdf/md/txt。
+
+    跳过：目录、__MACOSX、隐藏文件、Office 临时文件、不支持的后缀，
+    以及 requirement.* / answer_key.*（老师的要求/参考答案，不算学生稿件）。
+    """
+    pairs: list[tuple[str, str]] = []
+    seq = 0
+
+    def _add(name: str, data: bytes, suffix: str) -> None:
+        nonlocal seq
+        if len(pairs) >= 60:
+            failures.append({"name": name, "error": "一次最多 60 份稿件，已忽略多余文件"})
+            return
+        seq += 1
+        target = tmpdir / f"sub{seq}{suffix}"
+        target.write_bytes(data)
+        try:
+            pairs.append((name, parse_document(target)))
+        except DocumentParseError as exc:
+            failures.append({"name": name, "error": str(exc)})
+
+    for upload in submissions:
+        name = upload.filename or f"submission_{len(pairs) + 1}"
+        if Path(name).suffix.lower() == ".zip":
+            try:
+                zf = zipfile.ZipFile(io.BytesIO(upload.file.read()))
+            except zipfile.BadZipFile:
+                failures.append({"name": name, "error": "不是有效的 zip 压缩包"})
+                continue
+            with zf:
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    base = Path(info.filename).name
+                    if (
+                        not base
+                        or base.startswith(".")
+                        or base.startswith("~$")
+                        or "__MACOSX" in info.filename
+                    ):
+                        continue
+                    suffix = Path(base).suffix.lower()
+                    if suffix not in _SUBMISSION_SUFFIXES:
+                        continue
+                    if Path(base).stem.lower() in _ZIP_IGNORED_STEMS:
+                        continue
+                    if info.file_size > 20 * 1024 * 1024:
+                        failures.append({"name": base, "error": "文件超过 20 MB，已跳过"})
+                        continue
+                    _add(base, zf.read(info), suffix)
+        else:
+            _add(name, upload.file.read(), Path(name).suffix or ".md")
+    return pairs
 
 
 def _build_delta(previous: dict | None, rows: list[dict]) -> dict | None:
@@ -544,12 +606,7 @@ async def api_teacher_batch(
                 req_text = _save_and_parse(requirement, tmp, "requirement")
             else:
                 req_text = requirement_text
-            for index, upload in enumerate(submissions):
-                name = upload.filename or f"submission_{index + 1}"
-                try:
-                    pairs.append((name, _save_and_parse(upload, tmp, f"sub{index}")))
-                except DocumentParseError as exc:
-                    failures.append({"name": name, "error": str(exc)})
+            pairs = _collect_submission_pairs(submissions, tmp, failures)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": f"读取文件失败：{exc}"}, status_code=500)
 
@@ -682,12 +739,7 @@ async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = Fi
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
-            for index, upload in enumerate(submissions):
-                name = upload.filename or f"submission_{index + 1}"
-                try:
-                    pairs.append((name, _save_and_parse(upload, tmp, f"sub{index}")))
-                except DocumentParseError as exc:
-                    failures.append({"name": name, "error": str(exc)})
+            pairs = _collect_submission_pairs(submissions, tmp, failures)
     except Exception as exc:  # noqa: BLE001
         return JSONResponse({"ok": False, "error": f"读取文件失败：{exc}"}, status_code=500)
 
@@ -1012,9 +1064,9 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
               <div class="dropzone" id="subDrop">
                 <div class="dico"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M5 21h14"/></svg></div>
                 <div class="dt">拖文件到这里，或点击选择</div>
-                <div class="ds">docx / pdf / md / txt，一次最多 60 份</div>
+                <div class="ds">docx / pdf / md / txt，或直接传整班 zip（自动解压，最多 60 份）</div>
               </div>
-              <input type="file" id="subs" accept=".docx,.pdf,.md,.txt" multiple style="display:none">
+              <input type="file" id="subs" accept=".docx,.pdf,.md,.txt,.zip" multiple style="display:none">
               <div class="file-list" id="subList"></div>
             </div>
             <div class="panel">

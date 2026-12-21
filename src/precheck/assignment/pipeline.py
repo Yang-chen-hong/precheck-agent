@@ -17,7 +17,7 @@ from .format_checks import collect_facts, precheck
 from .judge import judge_items
 from .report import render_markdown
 from .requirement_extractor import extract_requirement
-from .schemas import CheckReport, Evidence, Judgement, ReportRow, Rubric
+from .schemas import CheckReport, Coverage, Evidence, Judgement, ReportRow, Rubric, Verdict
 
 logger = logging.getLogger(__name__)
 
@@ -127,13 +127,29 @@ async def evaluate_with_rubric(
 
     # 可数事实（文件名、字数）不交给模型：代码直接算，覆盖模型的判定
     facts = collect_facts(submission_name, submission_text)
-    for item_id, computed in precheck(rubric.items, facts, submission_text).items():
-        evidence[item_id] = computed
-    deterministic = len(precheck(rubric.items, facts, submission_text))
-    logger.info("确定性前置检查覆盖 %d 条（文件名/字数）", deterministic)
+    computed = precheck(rubric.items, facts, submission_text)
+    for item_id, evidence_item in computed.items():
+        evidence[item_id] = evidence_item
+    logger.info("确定性前置检查覆盖 %d 条（文件名/字数/章节/公式等）", len(computed))
 
     pairs = [(item, evidence[item.id]) for item in rubric.items]
     judgements = await judge_items(pairs)
+
+    # 确定性条目的判定直接采用规则结果：能算的事实不再让模型复判，
+    # 避免出现「证据明明在、还被判部分达标」的噪声。
+    verdict_of = {
+        Coverage.full: Verdict.pass_,
+        Coverage.partial: Verdict.partial,
+        Coverage.none: Verdict.missing,
+    }
+    for item_id, evidence_item in computed.items():
+        verdict = verdict_of[evidence_item.coverage]
+        judgements[item_id] = Judgement(
+            item_id=item_id,
+            verdict=verdict,
+            reason=f"规则判定：{evidence_item.evidence_location or '确定性检查'}",
+            fix_suggestion="" if verdict is Verdict.pass_ else "按规则检查结果补齐/修正（见证据位置）",
+        )
 
     rows = [
         ReportRow(item=item, evidence=evidence[item.id], judgement=judgements[item.id])
