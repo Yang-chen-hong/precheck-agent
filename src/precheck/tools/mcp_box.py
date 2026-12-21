@@ -133,10 +133,14 @@ class MCPToolbox:
                     f"{exc}。执行 pip install -U 'mcp>=2.0'。"
                 ) from exc
 
+            import os as _os
+
             params = StdioServerParameters(
                 command=self._server_args[0],
                 args=self._server_args[1:],
                 cwd=str(self._cwd),
+                # 继承父进程环境：PRECHECK_PLUGIN 等专业插件选择会传给 MCP Server
+                env=dict(_os.environ),
             )
             self._stdio_ctx = stdio_client(params)
             read, write = await self._stdio_ctx.__aenter__()

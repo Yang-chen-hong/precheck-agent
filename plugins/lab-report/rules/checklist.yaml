@@ -1,0 +1,14 @@
+# 实验报告领域规则（tools.py 的 check_lab_sections / check_lab_figures 会读取本文件）
+sections:
+  - 实验目的
+  - 实验原理
+  - 实验器材
+  - 实验步骤
+  - 数据记录
+  - 数据处理
+  - 误差分析
+  - 实验结论
+figures:
+  - 图1
+  - 图2
+  - 图3

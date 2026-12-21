@@ -184,3 +184,20 @@ DeepTutor（fork）              ← 开源基座：同一套能力以扩展形�
 - 首次启动会建演示账号 `potato / 123456`（设 `PRECHECK_SEED_DEMO=0` 可关闭）
 
 安全提醒：公网演示不要传真实学生的作业与个人信息；API Key 只在 Render 控制台里填，别写进代码。
+
+---
+
+## 专业插件（跨专业，12/21）
+
+内核通用，专业差异下沉为 `plugins/<id>/`（知识库 / 规则 / 检查工具 / 评测集 / 报告模板）。
+内置：`cs-course-design`、`lab-report`、`math-modeling`、`general-assignment`。
+
+MCP 工具会按插件动态装配——`tools/list` 随 `PRECHECK_PLUGIN` 变化：
+
+```powershell
+.venv\Scripts\python.exe scripts\test_mcp.py                                # 计算机：13 个工具
+$env:PRECHECK_PLUGIN='lab-report';    .venv\Scripts\python.exe scripts\test_mcp.py   # 实验报告：10 个
+$env:PRECHECK_PLUGIN='math-modeling'; .venv\Scripts\python.exe scripts\test_mcp.py   # 数学建模：9 个
+```
+
+插件说明：`plugins/README.md`；创新点与设计：`assignment/docs/17-跨专业插件体系.md`。

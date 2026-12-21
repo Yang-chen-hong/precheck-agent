@@ -1,0 +1,16 @@
+id: math-modeling
+name: 数学建模
+majors: [数学与应用数学, 统计学, 信息与计算科学, 数据科学]
+description: 数学建模论文/报告检查——假设、符号说明、模型建立、求解、检验、评价
+tools:
+  - list_plugins
+  - read_docx_headings
+  - check_filename_rules
+  - check_modeling_sections
+components:
+  knowledge: knowledge/math_modeling.md
+  rules: rules/checklist.yaml
+  eval: eval/README.md
+  report_template: report/template.md
+extra_tools:
+  - check_modeling_sections

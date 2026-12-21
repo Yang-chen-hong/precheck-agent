@@ -1,0 +1,5 @@
+# 通用作业规则占位：可按课程自定义
+# 示例：
+# sections: [摘要, 引言, 结论]
+# required_files: [报告.docx]
+custom: true

@@ -1,0 +1,13 @@
+id: general-assignment
+name: 通用作业（其他专业）
+majors: [其他专业]
+description: 通用作业/论文检查——老师上传要求后现场抽 rubric，可自定义规则与评价标准
+tools:
+  - list_plugins
+  - read_docx_headings
+  - check_filename_rules
+components:
+  knowledge: knowledge/general.md
+  rules: rules/checklist.yaml
+  eval: eval/README.md
+  report_template: report/template.md

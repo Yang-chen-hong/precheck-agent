@@ -1,0 +1,24 @@
+id: cs-course-design
+name: 计算机课程设计提交包
+majors: [计算机科学与技术, 软件工程, 网络工程, 数据科学与大数据技术]
+description: 课程设计提交包检查——代码、依赖、测试、文档结构；内置 19 条确定性规则 + 4 条语义规则
+# 本插件启用的内置 MCP 工具（未列出的不给这个专业）
+tools:
+  - unpack_submission
+  - list_files
+  - read_text
+  - search_text
+  - check_python_syntax
+  - read_docx_headings
+  - check_filename_rules
+  - check_requirements
+  - run_deterministic_rules
+  - record_semantic_verdict
+  - get_semantic_verdicts
+  - reset_session
+  - list_plugins
+components:
+  knowledge: knowledge/cs_course_design.md
+  rules: rules/checklist.yaml
+  eval: eval/README.md
+  report_template: report/template.md

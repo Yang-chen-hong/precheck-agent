@@ -167,6 +167,14 @@ async def api_llm_test() -> dict:
         return JSONResponse({"ok": False, "error": str(exc)[:200]}, status_code=400)
 
 
+@app.get("/api/plugins")
+def api_plugins() -> dict:
+    """列出专业插件（内核 + 各专业：知识库/规则/工具/评测/报告模板）。"""
+    from .plugins import list_plugins
+
+    return {"ok": True, "plugins": list_plugins()}
+
+
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
     return INDEX_HTML.replace("__VER__", __version__)

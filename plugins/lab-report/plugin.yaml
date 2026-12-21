@@ -1,0 +1,18 @@
+id: lab-report
+name: 实验报告
+majors: [物理, 化学, 生物, 环境, 材料]
+description: 实验报告检查——八节结构、数据记录表、截图（图1/图2/图3）、公式与单位、误差分析
+tools:
+  - list_plugins
+  - read_docx_headings
+  - check_filename_rules
+  - check_lab_sections
+  - check_lab_figures
+components:
+  knowledge: knowledge/lab_report.md
+  rules: rules/checklist.yaml
+  eval: eval/README.md
+  report_template: report/template.md
+extra_tools:
+  - check_lab_sections
+  - check_lab_figures
