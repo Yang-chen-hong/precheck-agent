@@ -42,23 +42,38 @@ evals/
 ## 跑一次评测
 
 ```bash
-# 1) 用你的检查入口跑 3 个 case，把结果存成 run_xxx.json（结构见下）
-python -m assignment_cli --case-dir evals/data --out evals/out/run_baseline.json
+# 1) 跑四种模式（同一个数据目录、同一批 case）
+python scripts/run_eval.py --mode baseline          --out assignment/evals/out/run_baseline.json
+python scripts/run_eval.py --mode baseline-evidence --out assignment/evals/out/run_baseline_evidence.json
+python scripts/run_eval.py --mode pipeline          --out assignment/evals/out/run_pipeline.json
+python scripts/run_eval.py --mode pipeline-noverify --out assignment/evals/out/run_noverify.json
 
-# 2) 改进判定流程后，再跑一次
-python -m assignment_cli --case-dir evals/data --out evals/out/run_improved.json
-
-# 3) 对比两次运行
-python evals/compute_metrics.py --baseline evals/out/run_baseline.json \
-                                --improved evals/out/run_improved.json
+# 2) 一起算指标并出对比表（--runs 可重复）
+python assignment/evals/compute_metrics.py ^
+    --runs assignment/evals/out/run_baseline.json ^
+    --runs assignment/evals/out/run_baseline_evidence.json ^
+    --runs assignment/evals/out/run_pipeline.json ^
+    --runs assignment/evals/out/run_noverify.json
 ```
+
+四种模式的用途：
+
+| 模式 | 含义 | 用来回答 |
+|---|---|---|
+| `baseline` | 单段 prompt，一次调用直接判 | 对照组：只给 prompt 能做到多好 |
+| `baseline-evidence` | 单段 prompt，但要求给原文证据 | 增益是不是只来自"多要了一步证据" |
+| `pipeline` | 两段式（定位→判定）+ 规则覆盖 + 校准 + 验证 Agent | 当前系统的实际水平 |
+| `pipeline-noverify` | 同上，但关掉验证 Agent | 验证 Agent 单独的贡献（只降级不翻案） |
+
+单个模式支持 `--limit N`、`--only case-a,case-b`、`--resume` 续跑；
+每次跑完的 JSON 会立即落盘，中途断掉也不会全丢。
 
 `run_xxx.json` 的最小结构（`CheckResult.to_dict()` 的超集）：
 
 ```json
-{"case_id": "case-03-compliant",
- "rows": [{"item_id": "R7", "desc": "测试与结果分析", "source_quote": "报告需包含「测试与结果分析」一节",
-           "verdict": "达标", "mandatory": true, "evidence_quote": "## 测试与结果分析"}]}
+[{"case_id": "case-03-compliant",
+  "rows": [{"item_id": "R7", "desc": "测试与结果分析", "source_quote": "报告需包含「测试与结果分析」一节",
+            "verdict": "达标", "mandatory": true, "evidence_quote": "## 测试与结果分析"}]}]
 ```
 
 ## 两套数据

@@ -255,7 +255,7 @@ def markdown_table(rows: list[dict[str, Any]]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="计算作业检查的四个指标")
-    parser.add_argument("--runs", help="单次运行目录或 json")
+    parser.add_argument("--runs", action="append", help="一次运行（目录或 json）；可重复给多个做横向对比")
     parser.add_argument("--baseline", help="改进前运行")
     parser.add_argument("--improved", help="改进后运行")
     args = parser.parse_args()
@@ -266,10 +266,10 @@ def main() -> int:
     rows: list[dict[str, Any]] = []
     details: dict[str, Any] = {}
 
-    if args.runs:
-        agg, results, _pairs = evaluate_all(args.runs)
-        rows.append({"run": pathlib.Path(args.runs).name, **agg})
-        details[pathlib.Path(args.runs).name] = [
+    for spec in args.runs or []:
+        agg, results, _pairs = evaluate_all(spec)
+        rows.append({"run": pathlib.Path(spec).stem, **agg})
+        details[pathlib.Path(spec).stem] = [
             {
                 "case_id": r.case_id,
                 "recall": r.recall,
