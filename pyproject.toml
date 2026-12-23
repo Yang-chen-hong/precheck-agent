@@ -40,6 +40,8 @@ where = ["src"]
 # 否则 pip install . 之后会报 FileNotFoundError。
 [tool.setuptools.package-data]
 "precheck.rules" = ["*.yaml"]
+# 全站背景图由 /static 挂载到 src/precheck/web/，同样需要随包分发
+"precheck.web" = ["*.jpg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

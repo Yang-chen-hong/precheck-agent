@@ -507,7 +507,12 @@ PAGE = """<!doctype html>
 <style>
 :root{--bg:#0f1115;--card:#181b22;--line:#2a2f3a;--fg:#e6e8ee;--dim:#9aa4b2;--ok:#3ddc84;--warn:#ffb020;--bad:#ff5c5c;--acc:#5b8cff}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.7 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+body{margin:0;color:var(--fg);background-color:var(--bg);
+  background-image:
+    linear-gradient(180deg,rgba(15,17,21,.80) 0%,rgba(15,17,21,.70) 45%,rgba(15,17,21,.88) 100%),
+    url("/static/bg-dark.jpg?v=2");
+  background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed;
+  font:15px/1.7 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
 .wrap{max-width:1100px;margin:0 auto;padding:32px 20px 80px}
 .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 h1{font-size:23px;margin:0}
@@ -943,16 +948,29 @@ html[data-theme="light"]{
 }
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;color:var(--fg);background:var(--bg);
-  background-image:radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%);
+body{margin:0;color:var(--fg);background-color:var(--bg);
+  background-image:
+    linear-gradient(180deg,rgba(10,11,14,.74) 0%,rgba(10,11,14,.60) 42%,rgba(10,11,14,.84) 100%),
+    radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%),
+    url("/static/bg-dark.jpg?v=2");
+  background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed;
   font:14px/1.62 "Segoe UI Variable Text","Segoe UI",system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased}
+html[data-theme="light"] body{
+  background-image:
+    linear-gradient(180deg,rgba(247,247,244,.76) 0%,rgba(247,247,244,.62) 42%,rgba(247,247,244,.88) 100%),
+    radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%),
+    url("/static/bg-light.jpg?v=2");
+}
 body.over{outline:2px dashed var(--accent);outline-offset:-8px}
 .shell{display:flex;height:100%;min-width:0}
 
 /* rail */
 .rail{width:var(--rail);flex:none;display:flex;flex-direction:column;align-items:center;padding:12px 0;
   border-right:1px solid var(--line);background:var(--bg2)}
+/* 侧栏半透明玻璃：背景照片透出层次，正文卡片保持不透明保证可读 */
+.rail,.side{background:rgba(13,15,19,.66);backdrop-filter:blur(18px)}
+html[data-theme="light"] .rail,html[data-theme="light"] .side{background:rgba(252,252,250,.66)}
 .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--accent);color:#0A0B0E;font-weight:800;font-size:15px}
 .rail h1{font-size:10.5px;color:var(--dim);margin-top:10px;letter-spacing:.06em;writing-mode:vertical-rl;text-orientation:upright;transform:rotate(180deg)}
 .rail-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;align-items:center}

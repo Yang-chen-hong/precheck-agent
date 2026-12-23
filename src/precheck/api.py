@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__
@@ -33,6 +34,13 @@ from .report import render_markdown
 from .router import decide
 
 app = FastAPI(title="Precheck Agent", version=__version__)
+
+# 全站背景图等静态资源：src/precheck/web/ → /static/…
+app.mount(
+    "/static",
+    StaticFiles(directory=Path(__file__).resolve().parent / "web"),
+    name="static",
+)
 
 
 @app.middleware("http")
@@ -841,10 +849,21 @@ html[data-theme="light"]{
 *{box-sizing:border-box}
 html,body{height:100%}
 body{
-  margin:0;color:var(--fg);background:var(--bg);
-  background-image:radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%);
+  margin:0;color:var(--fg);background-color:var(--bg);
+  background-image:
+    linear-gradient(180deg,rgba(10,11,14,.74) 0%,rgba(10,11,14,.60) 42%,rgba(10,11,14,.84) 100%),
+    radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%),
+    url("/static/bg-dark.jpg?v=2");
+  background-size:cover;background-position:center;background-repeat:no-repeat;background-attachment:fixed;
   font:14px/1.62 "Inter","Segoe UI Variable Text","Segoe UI",system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
   -webkit-font-smoothing:antialiased;
+}
+/* 浅色主题：同一张教室照片"洗白"版，只留空间感 */
+html[data-theme="light"] body{
+  background-image:
+    linear-gradient(180deg,rgba(247,247,244,.76) 0%,rgba(247,247,244,.62) 42%,rgba(247,247,244,.88) 100%),
+    radial-gradient(1100px 520px at 88% -12%, var(--accent-bg), transparent 62%),
+    url("/static/bg-light.jpg?v=2");
 }
 body.over{outline:2px dashed var(--accent);outline-offset:-8px}
 ::selection{background:var(--accent-line);color:var(--fg)}
@@ -893,6 +912,9 @@ svg{flex:none}
   width:var(--sub);flex:none;min-height:0;flex-direction:column;
   border-right:1px solid var(--line);background:var(--bg2);display:none;
 }
+/* 侧栏做成半透明玻璃，让背景照片透出一点层次（不透会影响可读性） */
+.rail,.sl{background:rgba(13,15,19,.66);backdrop-filter:blur(18px)}
+html[data-theme="light"] .rail,html[data-theme="light"] .sl{background:rgba(252,252,250,.66)}
 body[data-view="chat"] .sl{display:flex}
 .sub-head{
   display:flex;align-items:center;justify-content:space-between;
@@ -1239,8 +1261,18 @@ body.over .empty{border-color:var(--accent);background:var(--accent-bg)}
 /* ================= 登录 ================= */
 .login{
   position:fixed;inset:0;z-index:100;display:none;place-items:center;
-  background:var(--bg);
-  background-image:radial-gradient(900px 500px at 50% -20%, var(--accent-bg), transparent 65%);
+  background-color:var(--bg);
+  background-image:
+    linear-gradient(180deg,rgba(10,11,14,.68) 0%,rgba(10,11,14,.84) 100%),
+    radial-gradient(900px 500px at 50% -20%, var(--accent-bg), transparent 65%),
+    url("/static/bg-dark.jpg?v=2");
+  background-size:cover;background-position:center;background-attachment:fixed;
+}
+html[data-theme="light"] .login{
+  background-image:
+    linear-gradient(180deg,rgba(247,247,244,.62) 0%,rgba(247,247,244,.80) 100%),
+    radial-gradient(900px 500px at 50% -20%, var(--accent-bg), transparent 65%),
+    url("/static/bg-light.jpg?v=2");
 }
 .login.on{display:grid}
 .lcard{
