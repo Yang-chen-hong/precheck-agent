@@ -188,6 +188,11 @@ class Judgement(BaseModel):
     needs_review: bool = Field(default=False, description="是否建议人工复核")
     review_reason: str = Field(default="", description="为什么需要复核")
     source: str = Field(default="llm", description="判定来源：llm 或 rule")
+    verification: str = Field(
+        default="", description="交叉验证结论：passed / flagged；空表示未经验证"
+    )
+    verified_by: str = Field(default="", description="谁核验的：rules / rules+agent")
+    verification_note: str = Field(default="", description="核验说明（通过原因或具体疑点）")
 
 
 class ReportRow(BaseModel):

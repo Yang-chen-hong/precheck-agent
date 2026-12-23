@@ -68,6 +68,9 @@ class CheckResult:
                     "needs_review": row.judgement.needs_review,
                     "review_reason": row.judgement.review_reason,
                     "source": row.judgement.source,
+                    "verification": row.judgement.verification,
+                    "verified_by": row.judgement.verified_by,
+                    "verification_note": row.judgement.verification_note,
                 }
                 for row in self.report.rows
             ],
@@ -167,16 +170,37 @@ async def evaluate_with_rubric(
     from .confidence import calibrate
 
     rows: list[ReportRow] = []
+    rule_agrees_map: dict[str, bool | None] = {}
     for item in rubric.items:
         located = evidence[item.id].locate(submission_text, submission_name)
         rule_item = computed.get(item.id)
         rule_agrees = None
         if rule_item is not None:
             rule_agrees = verdict_of[rule_item.coverage] is judgements[item.id].verdict
+        rule_agrees_map[item.id] = rule_agrees
         judgement = calibrate(judgements[item.id], located, rule_agrees=rule_agrees)
         evidence[item.id] = located
         judgements[item.id] = judgement
         rows.append(ReportRow(item=item, evidence=located, judgement=judgement))
+
+    # 交叉验证：在判定器之外再当一次"第二判官"，只降级不翻案。
+    # 引文造假、覆盖度与判定不自洽、规则通道冲突一律转人工复核，
+    # 避免一条看起来很确定的错判直接进报告。
+    # 核验用 document_context 而不是裸正文：定位阶段看的就是它（文件头元信息在里面），
+    # 用裸正文核验会把"文件名/字数"这类证据误判成编造。
+    from .verifier import verify_judgements
+
+    verified = await verify_judgements(
+        [(row.item, row.evidence, row.judgement) for row in rows],
+        submission_text=document_context,
+        rule_agrees=rule_agrees_map,
+    )
+    rows = [
+        ReportRow(item=row.item, evidence=row.evidence, judgement=verified[row.item.id])
+        for row in rows
+    ]
+    judgements = {row.item.id: row.judgement for row in rows}
+
     report = CheckReport(
         assignment_id=assignment_id,
         submission_name=submission_name,

@@ -52,6 +52,7 @@ def _render_overview(report: CheckReport) -> list[str]:
         f"- 部分达标：{len(partials)} 条",
         f"- 建议人工复核：{len(reviews)} 条",
         f"- 平均置信度：{avg_conf:.2f}",
+        f"- 证据验证：{_verification_line(report)}",
         f"- 风险等级：**{report.risk_level()}**",
     ]
     if report.rubric.deadline:
@@ -60,6 +61,19 @@ def _render_overview(report: CheckReport) -> list[str]:
         lines.append(f"- 已丢弃条目：{len(report.dropped_items)} 条（缺少原文依据，未参与判定）")
     lines.append("")
     return lines
+
+
+def _verification_line(report: CheckReport) -> str:
+    """证据验证的结果汇总：第二判官过了几条、拦下几条。"""
+    passed = [row for row in report.rows if row.judgement.verification == "passed"]
+    flagged = [row for row in report.rows if row.judgement.verification == "flagged"]
+    unverified = [row for row in report.rows if not row.judgement.verification]
+    parts = [f"通过 {len(passed)} 条", f"存疑 {len(flagged)} 条"]
+    if unverified:
+        parts.append(f"未参与验证 {len(unverified)} 条")
+    if flagged:
+        parts.append("存疑条目已转入人工复核，不作为自动结论")
+    return "，".join(parts)
 
 
 def _render_detail(report: CheckReport) -> list[str]:
