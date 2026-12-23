@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from .assignment import DocumentParseError, parse_document, run_check
@@ -32,6 +32,13 @@ from .assignment.learning_loop import run_learning_loop
 from .assignment.reminders import parse_deadline
 
 router = APIRouter()
+
+
+def _current_user(authorization: str | None = Header(None)) -> str:
+    """延迟导入 api.current_user，避免与 api.py 循环依赖。"""
+    from .api import current_user
+
+    return current_user(authorization)
 
 BENCH_DIR = Path(__file__).resolve().parent.parent.parent / "bench" / "assignment" / "data_real"
 
@@ -238,10 +245,22 @@ async def api_assignment_check(
             pass
 
 
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024        # 单个上传文件上限
+MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024   # zip 解压后总量上限
+MAX_ZIP_RATIO = 200                        # 解压总量 / 压缩包大小，超过视为 zip 炸弹
+
+
+def _read_upload(upload: UploadFile, limit: int = MAX_UPLOAD_BYTES) -> bytes:
+    data = upload.file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"文件过大：单个文件不能超过 {limit // (1024 * 1024)} MB")
+    return data
+
+
 def _save_and_parse(upload: UploadFile, tmpdir: Path, prefix: str) -> str:
     suffix = Path(upload.filename or "x.md").suffix or ".md"
     target = tmpdir / f"{prefix}{suffix}"
-    target.write_bytes(upload.file.read())
+    target.write_bytes(_read_upload(upload))
     return parse_document(target)
 _SUBMISSION_SUFFIXES = {".md", ".txt", ".docx", ".pdf"}
 _ZIP_IGNORED_STEMS = {"requirement", "answer_key", "readme", "说明"}
@@ -274,10 +293,23 @@ def _collect_submission_pairs(
     for upload in submissions:
         name = upload.filename or f"submission_{len(pairs) + 1}"
         if Path(name).suffix.lower() == ".zip":
+            raw = _read_upload(upload)
             try:
-                zf = zipfile.ZipFile(io.BytesIO(upload.file.read()))
+                zf = zipfile.ZipFile(io.BytesIO(raw))
             except zipfile.BadZipFile:
                 failures.append({"name": name, "error": "不是有效的 zip 压缩包"})
+                continue
+            total = sum(i.file_size for i in zf.infolist() if not i.is_dir())
+            if total > MAX_ZIP_UNCOMPRESSED:
+                zf.close()
+                failures.append({
+                    "name": name,
+                    "error": f"解压后超过 {MAX_ZIP_UNCOMPRESSED // (1024 * 1024)} MB，已拒绝",
+                })
+                continue
+            if total and total / max(len(raw), 1) > MAX_ZIP_RATIO:
+                zf.close()
+                failures.append({"name": name, "error": "压缩比异常（疑似 zip 炸弹），已拒绝"})
                 continue
             with zf:
                 for info in zf.infolist():
@@ -301,7 +333,7 @@ def _collect_submission_pairs(
                         continue
                     _add(base, zf.read(info), suffix)
         else:
-            _add(name, upload.file.read(), Path(name).suffix or ".md")
+            _add(name, _read_upload(upload), Path(name).suffix or ".md")
     return pairs
 
 
@@ -409,7 +441,7 @@ async def api_assignment_session(
             learning = {"error": str(exc)}
 
         # 复检：同一个对话里再传一次，和上一次比
-        previous = api_module.SESSIONS.get(thread_id) if thread_id else None
+        previous = api_module._anon_get(thread_id) if thread_id else None
         sid = thread_id if previous else uuid.uuid4().hex[:12]
         delta = _build_delta(previous, rows)
 
@@ -434,7 +466,7 @@ async def api_assignment_session(
         ]
         session["messages"] = history
         session["checks"] = int((previous or {}).get("checks", 0)) + 1
-        api_module.SESSIONS[sid] = session
+        api_module._anon_put(sid, session)
 
         return JSONResponse(
             {
@@ -635,11 +667,11 @@ async def api_teacher_batch(
 
 
 @router.get("/api/teacher/projects/{pid}/report.md")
-def api_teacher_project_report(pid: str):
+def api_teacher_project_report(pid: str, user: str = Depends(_current_user)):
     """导出项目最近一次检查的 Markdown 报告（浏览器下载）。"""
     from urllib.parse import quote
 
-    project = teacher_store.get_project(pid)
+    project = teacher_store.get_project(pid, owner=user)
     if project is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
     runs = project.get("runs") or []
@@ -666,7 +698,9 @@ def teacher_page() -> str:
 
 
 @router.post("/api/teacher/parse-document")
-async def api_teacher_parse_document(file: UploadFile = File(...)):
+async def api_teacher_parse_document(
+    file: UploadFile = File(...), user: str = Depends(_current_user)
+):
     """把上传的要求/参考答案文件（docx/pdf/md/txt）解析成文本，回填到前端输入框。"""
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -695,8 +729,8 @@ def _parse_checks(raw: str | None) -> list[str]:
 
 
 @router.get("/api/teacher/projects")
-def api_teacher_projects():
-    return {"ok": True, "projects": teacher_store.list_projects()}
+def api_teacher_projects(user: str = Depends(_current_user)):
+    return {"ok": True, "projects": teacher_store.list_projects(owner=user)}
 
 
 @router.post("/api/teacher/projects")
@@ -706,6 +740,7 @@ async def api_teacher_project_create(
     answer_key: str = Form(""),
     checks: str | None = Form(None),
     plugin: str = Form(""),
+    user: str = Depends(_current_user),
 ):
     if not requirement_text.strip():
         return JSONResponse({"ok": False, "error": "请填写老师的要求"}, status_code=400)
@@ -720,7 +755,7 @@ async def api_teacher_project_create(
         if get_plugin(plugin) is None:
             return JSONResponse({"ok": False, "error": "未知的专业插件"}, status_code=400)
     project = teacher_store.create_project(
-        name, requirement_text, answer_key, checks=picked, plugin=plugin
+        name, requirement_text, answer_key, checks=picked, plugin=plugin, owner=user
     )
     return {"ok": True, "project": teacher_store._brief(project)}
 
@@ -733,8 +768,9 @@ async def api_teacher_project_update(
     answer_key: str = Form(""),
     checks: str | None = Form(None),
     plugin: str = Form(""),
+    user: str = Depends(_current_user),
 ):
-    current = teacher_store.get_project(pid)
+    current = teacher_store.get_project(pid, owner=user)
     if current is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
     picked = _parse_checks(checks) if checks is not None else (current.get("checks") or ["completeness"])
@@ -752,29 +788,33 @@ async def api_teacher_project_update(
         fields["name"] = name
     if requirement_text.strip():
         fields["requirement_text"] = requirement_text
-    project = teacher_store.update_project(pid, **fields)
+    project = teacher_store.update_project(pid, owner=user, **fields)
     return {"ok": True, "project": teacher_store._brief(project)}
 
 
 @router.delete("/api/teacher/projects/{pid}")
-def api_teacher_project_delete(pid: str):
-    if not teacher_store.delete_project(pid):
+def api_teacher_project_delete(pid: str, user: str = Depends(_current_user)):
+    if not teacher_store.delete_project(pid, owner=user):
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
     return {"ok": True}
 
 
 @router.get("/api/teacher/projects/{pid}")
-def api_teacher_project_get(pid: str):
-    project = teacher_store.get_project(pid)
+def api_teacher_project_get(pid: str, user: str = Depends(_current_user)):
+    project = teacher_store.get_project(pid, owner=user)
     if project is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
     return {"ok": True, "project": project}
 
 
 @router.post("/api/teacher/projects/{pid}/batch")
-async def api_teacher_project_batch(pid: str, submissions: list[UploadFile] = File(...)):
+async def api_teacher_project_batch(
+    pid: str,
+    submissions: list[UploadFile] = File(...),
+    user: str = Depends(_current_user),
+):
     """在某个项目下跑一次班级检查，结果记入项目历史。"""
-    project = teacher_store.get_project(pid)
+    project = teacher_store.get_project(pid, owner=user)
     if project is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
     if not submissions:
@@ -1262,6 +1302,8 @@ html[data-theme="light"] ::-webkit-scrollbar-thumb{background:rgba(20,25,35,.16)
 <div class="toast" id="toast"></div>
 
 <script>
+// 教师端必须登录：没有 token 直接回首页登录，接口侧也会再校验一次
+if (!localStorage.getItem('pk_token')) location.replace('/');
 const $ = (id) => document.getElementById(id);
 let PROJECTS = [], PLUGINS = [], CUR = null, TAB = 'check', DROP_FILES = [], PROGRESS = 0, EDITING = null;
 
@@ -1290,6 +1332,8 @@ $('themeBtn').addEventListener('click', () => {
 
 function llmH(extra){
   const h = Object.assign({}, extra || {});
+  const t = localStorage.getItem('pk_token');
+  if (t) h['Authorization'] = 'Bearer ' + t;
   const k = localStorage.getItem('pk_llm_key');
   if (k){
     h['X-LLM-Key'] = k;
@@ -1304,6 +1348,12 @@ async function api(url, opts){
   const r = await fetch(url, opts);
   let j = {};
   try { j = await r.json(); } catch(e){}
+  if (r.status === 401){
+    localStorage.removeItem('pk_token');
+    localStorage.removeItem('pk_user');
+    location.href = '/';
+    throw new Error('登录已失效，请重新登录');
+  }
   if (!r.ok || j.ok === false) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 }

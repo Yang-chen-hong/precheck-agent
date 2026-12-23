@@ -181,7 +181,8 @@ DeepTutor（fork）              ← 开源基座：同一套能力以扩展形�
 - 闲置约 15 分钟后休眠，第一次访问要等约 1 分钟冷启动
 - 实例磁盘是临时的：`users/`、`teacher_data/`、`reports/` 重启后不保留
   （需要持久化就升级付费实例并挂 Disk，或把数据放外部存储）
-- 首次启动会建演示账号 `potato / 123456`（设 `PRECHECK_SEED_DEMO=0` 可关闭）
+- 默认**不创建**演示账号；需要演示时显式设 `PRECHECK_SEED_DEMO=1`（本仓库的 `render.yaml` 已显式开启，所以演示站仍有 `potato / 123456`）
+- 教师端 `/teacher` 及其接口需要登录：项目按老师账号隔离（`teacher_data` 里带 `owner`），未登录访问会跳回登录页
 
 安全提醒：公网演示不要传真实学生的作业与个人信息；API Key 只在 Render 控制台里填，别写进代码。
 

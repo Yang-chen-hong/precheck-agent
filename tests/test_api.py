@@ -173,3 +173,43 @@ def test_recheck_delta():
     assert results[-1]["data"]["delta"]["prev_violated"] == delta["prev_violated"]
     assert results[-1]["data"]["zip"] == "submission.zip"
 
+
+def test_session_not_readable_across_users():
+    """会话归属：B 拿 A 的 session_id 不能读到 A 的会话（缓存不能当越权旁路）。"""
+    a, b = _register(), _register()
+    r = client.post(
+        "/api/check",
+        files={"file": ("submission.zip", (CASES / "case-02_medium.zip").read_bytes(), "application/zip")},
+        data={"route": "fast", "deep": "false"},
+        headers=a,
+    )
+    assert r.status_code == 200, r.text
+    sid = r.json()["session_id"]
+
+    # A 自己可以继续追问
+    assert client.post("/api/chat", json={"session_id": sid, "question": "这份报告怎么说"}, headers=a).status_code == 200
+
+    # B 用同一个 sid 走流式追问：应该 404，而不是拿到 A 的会话
+    rb = client.post("/api/chat/stream", json={"session_id": sid, "question": "读一下"}, headers=b)
+    assert rb.status_code == 404
+
+    # B 也查不到 A 的会话消息
+    assert client.get(f"/api/session/{sid}/messages", headers=b).status_code == 404
+
+
+def test_teacher_api_requires_login():
+    """教师端接口必须登录：未带 token 一律 401。"""
+    assert client.get("/api/teacher/projects").status_code == 401
+    assert client.post("/api/teacher/projects", data={"requirement_text": "x", "checks": "completeness"}).status_code == 401
+
+
+def test_login_lockout_after_repeated_failures():
+    """连续输错 5 次后锁定，即使密码正确也先拒绝。"""
+    name = "lock_" + uuid.uuid4().hex[:6]
+    client.post("/api/register", json={"username": name, "password": "test123456"})
+    for _ in range(5):
+        r = client.post("/api/login", json={"username": name, "password": "wrongpass"})
+        assert r.status_code == 401, r.text
+    r = client.post("/api/login", json={"username": name, "password": "test123456"})
+    assert r.status_code == 429, r.text
+

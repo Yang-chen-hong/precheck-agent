@@ -20,7 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -48,15 +48,97 @@ async def _llm_request_middleware(request, call_next):
         if token is not None:
             reset_config(token)
 app.include_router(assignment_router)  # 第二条能力线：作业要求检查（/assignment）
+
+
+# ---- 限流：每个 IP 每分钟最多 N 次 /api 请求（防刷、防误用） ----
+_RATE_WINDOW = 60.0
+_RATE_MAX = 300
+_RATE_HITS: dict[str, list[float]] = {}
+
+
+@app.middleware("http")
+async def _rate_limit_middleware(request, call_next):
+    if request.url.path.startswith("/api/"):
+        ip = request.client.host if request.client else "unknown"
+        now = time.time()
+        hits = [t for t in _RATE_HITS.get(ip, ()) if now - t < _RATE_WINDOW]
+        if len(hits) >= _RATE_MAX:
+            return JSONResponse({"detail": "请求过于频繁，请稍后再试"}, status_code=429)
+        hits.append(now)
+        _RATE_HITS[ip] = hits
+    return await call_next(request)
+
+
+# ---- 登录失败锁定：同一 IP + 用户名连续失败 5 次，锁 10 分钟 ----
+LOGIN_MAX_FAILS = 5
+LOGIN_FAIL_WINDOW = 600.0
+LOGIN_FAILS: dict[str, list[float]] = {}
+
+
+def _login_key(request: Request, username: str) -> str:
+    ip = request.client.host if request.client else "unknown"
+    return f"{ip}:{(username or '').strip().lower()}"
+
+
+def _login_retry_after(key: str) -> int:
+    now = time.time()
+    fails = [t for t in LOGIN_FAILS.get(key, ()) if now - t < LOGIN_FAIL_WINDOW]
+    LOGIN_FAILS[key] = fails
+    if len(fails) >= LOGIN_MAX_FAILS:
+        return int(LOGIN_FAIL_WINDOW - (now - fails[0])) + 1
+    return 0
 REPORT_DIR = Path("reports")
 SESSION_DIR = REPORT_DIR / "sessions"
 MATERIAL_DIR = Path("materials")
 USER_DIR = Path("users")
 
-# 登录态：token -> 用户名。进程内即可，重启后重新登录。
+# 登录态：token -> 用户名。落盘到 users/.tokens.json，重启后不用重新登录。
 TOKENS: dict[str, str] = {}
-# 会话内存缓存：命中就不用读盘。
-SESSIONS: dict[str, dict] = {}
+TOKEN_EXP: dict[str, float] = {}
+TOKEN_FILE = USER_DIR / ".tokens.json"
+TOKEN_TTL = 7 * 24 * 3600  # 7 天
+# 会话内存缓存：按 (用户, 会话ID) 分桶。
+# 缓存只是加速，不能成为绕过归属校验的旁路 —— 不同用户拿同一个 session_id 取不到彼此的会话。
+SESSIONS: dict[tuple[str, str], dict] = {}
+
+
+def _cache_get(user: str, sid: str) -> dict | None:
+    return SESSIONS.get((user, sid))
+
+
+def _cache_put(user: str, sid: str, session: dict) -> None:
+    SESSIONS[(user, sid)] = session
+
+
+def _cache_drop(user: str, sid: str) -> None:
+    SESSIONS.pop((user, sid), None)
+
+
+# 匿名会话：/assignment 页面不需要登录，这类会话没有归属用户，单独放一个桶。
+# 登录用户的会话一律走 (user, sid) 分桶，两者不混用。
+ANON_SESSIONS: dict[str, dict] = {}
+
+
+def _anon_get(sid: str) -> dict | None:
+    return ANON_SESSIONS.get(sid)
+
+
+def _anon_put(sid: str, session: dict) -> None:
+    ANON_SESSIONS[sid] = session
+
+
+# 单个上传文件的大小上限。压缩包解压后的总量在 assignment_api 里另外限制。
+MAX_UPLOAD_BYTES = 30 * 1024 * 1024
+
+
+def _read_upload(file: UploadFile, limit: int = MAX_UPLOAD_BYTES) -> bytes:
+    """限制读取量，避免超大盘一次性读进内存。"""
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(
+            status_code=413, detail=f"文件过大：单个文件不能超过 {limit // (1024 * 1024)} MB"
+        )
+    return data
 
 
 def _safe_name(name: str) -> str:
@@ -75,11 +157,11 @@ def _user_path(name: str) -> Path:
 
 
 def _seed_demo_user() -> None:
-    """首次启动（users/ 为空）时创建一个演示账号 potato / 123456，方便公网演示。
+    """首次启动时可创建演示账号 potato / 123456。
 
-    设环境变量 PRECHECK_SEED_DEMO=0 可关闭。已有任何账号时不创建。
+    默认**关闭**：只有显式设置 PRECHECK_SEED_DEMO=1 才创建，避免公网部署出现默认弱口令。
     """
-    if os.environ.get("PRECHECK_SEED_DEMO", "1") != "1":
+    if os.environ.get("PRECHECK_SEED_DEMO", "0") != "1":
         return
     try:
         USER_DIR.mkdir(exist_ok=True)
@@ -97,9 +179,39 @@ def _seed_demo_user() -> None:
 _seed_demo_user()
 
 
+def _load_tokens() -> None:
+    """启动时恢复未过期的登录态。"""
+    try:
+        raw = json.loads(TOKEN_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    now = time.time()
+    for token, item in (raw or {}).items():
+        if isinstance(item, dict) and item.get("user") and float(item.get("exp", 0)) > now:
+            TOKENS[token] = item["user"]
+            TOKEN_EXP[token] = float(item["exp"])
+
+
+def _save_tokens() -> None:
+    try:
+        USER_DIR.mkdir(exist_ok=True)
+        data = {
+            token: {"user": user, "exp": TOKEN_EXP.get(token, time.time() + TOKEN_TTL)}
+            for token, user in TOKENS.items()
+        }
+        TOKEN_FILE.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+_load_tokens()
+
+
 def _issue_token(name: str) -> str:
     token = secrets.token_urlsafe(24)
     TOKENS[token] = name
+    TOKEN_EXP[token] = time.time() + TOKEN_TTL
+    _save_tokens()
     return token
 
 
@@ -107,9 +219,16 @@ def current_user(authorization: str | None = Header(None)) -> str:
     """从 Authorization: Bearer <token> 取当前用户。"""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="请先登录")
-    name = TOKENS.get(authorization[7:].strip())
+    token = authorization[7:].strip()
+    name = TOKENS.get(token)
     if not name:
         raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
+    exp = TOKEN_EXP.get(token, 0)
+    if exp and exp < time.time():
+        TOKENS.pop(token, None)
+        TOKEN_EXP.pop(token, None)
+        _save_tokens()
+        raise HTTPException(status_code=401, detail="登录已过期，请重新登录")
     return name
 
 
@@ -207,14 +326,24 @@ def api_register(p: AuthIn) -> dict:
 
 
 @app.post("/api/login")
-def api_login(p: AuthIn) -> dict:
+def api_login(p: AuthIn, request: Request) -> dict:
+    key = _login_key(request, p.username)
+    wait = _login_retry_after(key)
+    if wait > 0:
+        raise HTTPException(
+            status_code=429, detail=f"密码错误次数过多，请 {wait // 60 + 1} 分钟后再试"
+        )
+
     path = _user_path(p.username.strip())
     if not path.exists():
+        LOGIN_FAILS.setdefault(key, []).append(time.time())
         raise HTTPException(status_code=401, detail="用户名或密码不对")
     info = json.loads(path.read_text(encoding="utf-8"))
     _, digest = _hash_password(p.password, info["salt"])
     if digest != info["hash"]:
+        LOGIN_FAILS.setdefault(key, []).append(time.time())
         raise HTTPException(status_code=401, detail="用户名或密码不对")
+    LOGIN_FAILS.pop(key, None)
     return {"token": _issue_token(info["username"]), "username": info["username"]}
 
 
@@ -244,7 +373,7 @@ def api_check(
 
     with tempfile.TemporaryDirectory(prefix="precheck-api-") as tmp:
         zip_path = Path(tmp) / "submission.zip"
-        zip_path.write_bytes(file.file.read())
+        zip_path.write_bytes(_read_upload(file))
         try:
             findings, meta = scan_zip(zip_path)
         except Exception as exc:  # noqa: BLE001 - 坏 zip 是常见输入，返回 400 而不是 500
@@ -343,7 +472,7 @@ def api_check(
         }})
 
         session_id = tid
-        SESSIONS[tid] = thread
+        _cache_put(user, tid, thread)
         _persist_session(user, tid, thread)
 
     return {
@@ -399,7 +528,7 @@ def api_delete_session(sid: str, user: str = Depends(current_user)) -> dict:
     if not path.exists():
         raise HTTPException(status_code=404, detail="会话不存在")
     path.unlink()
-    SESSIONS.pop(sid, None)
+    _cache_drop(user, sid)
     return {"ok": True}
 
 
@@ -419,13 +548,19 @@ def api_session_messages(sid: str, user: str = Depends(current_user)) -> dict:
 @app.post("/api/chat")
 def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
     """对话。带提交包就围绕检查结果回答，不带也能纯聊天/答疑。"""
-    session = SESSIONS.get(payload.session_id) or _load_session(user, payload.session_id)
+    # 只认当前用户自己的会话：命中缓存也要按 (user, sid) 取，避免跨用户越权。
+    # 匿名会话（/assignment 页面创建，没有归属用户）单独走 anon 桶。
+    session = (
+        _cache_get(user, payload.session_id)
+        or _load_session(user, payload.session_id)
+        or _anon_get(payload.session_id)
+    )
     if session is None:
         # 还没上传提交包：建一个空会话，支持知识点答疑、工具问答、闲聊
         session = build_session([], {"critical": 0, "warning": 0, "suggestion": 0}, False, "", "")
         session["title"] = "日常问答"
     session.setdefault("messages", [])
-    SESSIONS[payload.session_id] = session
+    _cache_put(user, payload.session_id, session)
 
     if session.get("assignment"):
         import asyncio
@@ -444,11 +579,15 @@ def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
 @app.post("/api/chat/stream")
 async def api_chat_stream(payload: ChatIn, user: str = Depends(current_user)):
     """流式追问（SSE）。作业检查会话走模型+工具，逐字吐出；其他会话一次性输出。"""
-    session = SESSIONS.get(payload.session_id) or _load_session(user, payload.session_id)
+    session = (
+        _cache_get(user, payload.session_id)
+        or _load_session(user, payload.session_id)
+        or _anon_get(payload.session_id)
+    )
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
     session.setdefault("messages", [])
-    SESSIONS[payload.session_id] = session
+    _cache_put(user, payload.session_id, session)
 
     headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
@@ -532,7 +671,7 @@ def api_material_upload(
     mid = uuid.uuid4().hex[:12]
     with tempfile.TemporaryDirectory(prefix="precheck-mat-") as tmp:
         path = Path(tmp) / f"upload{suffix}"
-        path.write_bytes(file.file.read())
+        path.write_bytes(_read_upload(file))
         try:
             note = make_note(path, name)
         except Exception as exc:  # noqa: BLE001 - 坏文件当输入错误
@@ -633,7 +772,7 @@ def api_schedule_ocr(
 
     with tempfile.TemporaryDirectory(prefix="precheck-tt-") as tmp:
         path = Path(tmp) / f"tt{suffix}"
-        path.write_bytes(file.file.read())
+        path.write_bytes(_read_upload(file, limit=10 * 1024 * 1024))
         return recognize(path, file.filename or "课表")
 
 

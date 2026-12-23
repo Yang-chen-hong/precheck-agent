@@ -54,11 +54,13 @@ def create_project(
     answer_key: str = "",
     checks: list[str] | None = None,
     plugin: str = "",
+    owner: str = "",
 ) -> dict[str, Any]:
     name = (name or "").strip() or "未命名项目"
     project = {
         "id": "p" + uuid.uuid4().hex[:10],
         "name": name[:80],
+        "owner": (owner or "").strip(),
         "created_at": _now(),
         "updated_at": _now(),
         "requirement_text": requirement_text or "",
@@ -69,6 +71,14 @@ def create_project(
     }
     _write(project)
     return project
+
+
+def _owned(project: dict[str, Any], owner: str | None) -> bool:
+    """owner=None 表示不做归属校验（内部调用）；空 owner 表示历史演示数据，登录后可见。"""
+    if owner is None:
+        return True
+    project_owner = str(project.get("owner") or "")
+    return project_owner in ("", (owner or "").strip())
 
 
 def _load(pid: str) -> dict[str, Any] | None:
@@ -102,24 +112,27 @@ def _brief(project: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def list_projects() -> list[dict[str, Any]]:
+def list_projects(owner: str | None = None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for path in sorted(_dir().glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             project = json.loads(path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             continue
-        if isinstance(project, dict) and project.get("id"):
+        if isinstance(project, dict) and project.get("id") and _owned(project, owner):
             items.append(_brief(project))
     return items
 
 
-def get_project(pid: str) -> dict[str, Any] | None:
-    return _load(pid)
-
-
-def update_project(pid: str, **fields: Any) -> dict[str, Any] | None:
+def get_project(pid: str, owner: str | None = None) -> dict[str, Any] | None:
     project = _load(pid)
+    if project is None or not _owned(project, owner):
+        return None
+    return project
+
+
+def update_project(pid: str, owner: str | None = None, **fields: Any) -> dict[str, Any] | None:
+    project = get_project(pid, owner)
     if project is None:
         return None
     for key in ("name", "requirement_text", "answer_key"):
@@ -133,7 +146,10 @@ def update_project(pid: str, **fields: Any) -> dict[str, Any] | None:
     return project
 
 
-def delete_project(pid: str) -> bool:
+def delete_project(pid: str, owner: str | None = None) -> bool:
+    project = get_project(pid, owner)
+    if project is None:
+        return False
     path = _path(pid)
     if path.exists():
         path.unlink()
