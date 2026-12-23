@@ -59,36 +59,50 @@ app.include_router(assignment_router)  # 第二条能力线：作业要求检查
 
 
 # ---- 限流：每个 IP 每分钟最多 N 次 /api 请求（防刷、防误用） ----
-# 会触发模型调用的"重接口"单独用更严的额度，避免匿名用户 300 次/分钟地烧 token。
+# 分级限流：不同接口的代价差两个数量级，不能共用一个额度。
+# 默认 300 次/分钟；登录/注册/改密码最严；AI 检查次之；普通查询最松。
 _RATE_WINDOW = 60.0
-_RATE_MAX = 300
-_RATE_HEAVY_MAX = 30
-_RATE_HEAVY_PATHS = {
-    "/api/check",
-    "/api/chat",
-    "/api/chat/stream",
-    "/api/assignment/check",
-    "/api/assignment/session",
-    "/api/teacher/batch",
-    "/api/login",
-    "/api/register",
+_RATE_DEFAULT = 300
+_RATE_TIERS: dict[str, tuple[int, float]] = {
+    "/api/login": (10, 60.0),          # 配合下面的失败锁定，防撞库
+    "/api/register": (10, 300.0),      # 5 分钟 10 个号，防批量注册
+    "/api/password": (5, 300.0),
+    "/api/check": (20, 60.0),          # 会跑规则 + 模型
+    "/api/material": (20, 60.0),
+    "/api/schedule/ocr": (20, 60.0),
+    "/api/chat": (30, 60.0),
+    "/api/chat/stream": (30, 60.0),
+    "/api/assignment/check": (10, 60.0),
+    "/api/assignment/session": (10, 60.0),
+    "/api/teacher/batch": (10, 60.0),
 }
 _RATE_HITS: dict[str, list[float]] = {}
+
+
+def _rate_hit(ip: str, path: str) -> bool:
+    """记账并判断是否超限；False = 应拒绝。
+
+    计数器按 (IP, 接口) 分开：登录刷爆了不影响读会话列表。
+    进程内计数是"单实例够用"的方案，多副本部署要换 Redis（见 README）。
+    """
+    limit, window = _RATE_TIERS.get(path, (_RATE_DEFAULT, _RATE_WINDOW))
+    key = f"{ip}|{path}" if path in _RATE_TIERS else f"{ip}|all"
+    now = time.time()
+    hits = [t for t in _RATE_HITS.get(key, ()) if now - t < window]
+    if len(hits) >= limit:
+        _RATE_HITS[key] = hits
+        return False
+    hits.append(now)
+    _RATE_HITS[key] = hits
+    return True
 
 
 @app.middleware("http")
 async def _rate_limit_middleware(request, call_next):
     if request.url.path.startswith("/api/"):
         ip = request.client.host if request.client else "unknown"
-        heavy = request.url.path in _RATE_HEAVY_PATHS
-        key = f"{ip}|heavy" if heavy else f"{ip}|all"
-        limit = _RATE_HEAVY_MAX if heavy else _RATE_MAX
-        now = time.time()
-        hits = [t for t in _RATE_HITS.get(key, ()) if now - t < _RATE_WINDOW]
-        if len(hits) >= limit:
+        if not _rate_hit(ip, request.url.path):
             return JSONResponse({"detail": "请求过于频繁，请稍后再试"}, status_code=429)
-        hits.append(now)
-        _RATE_HITS[key] = hits
     return await call_next(request)
 
 
@@ -162,8 +176,22 @@ def _hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
     return salt, digest
 
 
+def _user_key(name: str) -> str:
+    """用户名归一化：大小写不敏感，避免 "Potato" 和 "potato" 变成两个账号。"""
+    return _safe_name(name.strip()).casefold()
+
+
 def _user_path(name: str) -> Path:
-    return USER_DIR / f"{_safe_name(name)}.json"
+    return USER_DIR / f"{_user_key(name)}.json"
+
+
+def _find_user_file(name: str) -> Path | None:
+    """找已有账号文件；兼容历史上按原始大小写落盘的文件。"""
+    path = _user_path(name)
+    if path.exists():
+        return path
+    legacy = USER_DIR / f"{_safe_name(name.strip())}.json"
+    return legacy if legacy.exists() else None
 
 
 def _seed_demo_user() -> None:
@@ -341,21 +369,24 @@ class AuthIn(BaseModel):
     password: str
 
 
+_NAME_RE = re.compile(r"^[0-9A-Za-z_\u4e00-\u9fa5-]{2,20}$")
+
+
 @app.post("/api/register")
 def api_register(p: AuthIn) -> dict:
     name = p.username.strip()
-    if not 2 <= len(name) <= 20:
-        raise HTTPException(status_code=400, detail="用户名 2–20 个字符")
+    if not _NAME_RE.match(name):
+        raise HTTPException(status_code=400, detail="用户名 2–20 位，仅限中文、字母、数字、下划线")
     if len(p.password) < 6:
         raise HTTPException(status_code=400, detail="密码至少 6 位")
 
     USER_DIR.mkdir(exist_ok=True)
-    path = _user_path(name)
-    if path.exists():
+    if _find_user_file(name):
+        # 大小写不同也算重名：避免 "Potato" / "potato" 两个账号互相冒充
         raise HTTPException(status_code=409, detail="用户名已被占用")
 
     salt, digest = _hash_password(p.password)
-    path.write_text(
+    _user_path(name).write_text(
         json.dumps({"username": name, "salt": salt, "hash": digest}, ensure_ascii=False),
         encoding="utf-8",
     )
@@ -371,8 +402,8 @@ def api_login(p: AuthIn, request: Request) -> dict:
             status_code=429, detail=f"密码错误次数过多，请 {wait // 60 + 1} 分钟后再试"
         )
 
-    path = _user_path(p.username.strip())
-    if not path.exists():
+    path = _find_user_file(p.username)
+    if path is None:
         LOGIN_FAILS.setdefault(key, []).append(time.time())
         raise HTTPException(status_code=401, detail="用户名或密码不对")
     info = json.loads(path.read_text(encoding="utf-8"))
@@ -387,6 +418,60 @@ def api_login(p: AuthIn, request: Request) -> dict:
 @app.get("/api/me")
 def api_me(user: str = Depends(current_user)) -> dict:
     return {"username": user}
+
+
+def _revoke_user_tokens(user: str) -> int:
+    """吊销某个用户的全部 token，返回吊销数量。"""
+    doomed = [t for t, name in TOKENS.items() if name == user]
+    for token in doomed:
+        TOKENS.pop(token, None)
+        TOKEN_EXP.pop(token, None)
+    if doomed:
+        _save_tokens()
+    return len(doomed)
+
+
+@app.post("/api/logout")
+def api_logout(authorization: str | None = Header(None)) -> dict:
+    """退出登录：服务端吊销当前 token。
+
+    只清 localStorage 是不够的 —— 抓到的 token 在 7 天内仍然能用。
+    """
+    user = current_user(authorization)
+    token = (authorization or "")[7:].strip()
+    TOKENS.pop(token, None)
+    TOKEN_EXP.pop(token, None)
+    _save_tokens()
+    return {"ok": True, "username": user}
+
+
+class PasswordIn(BaseModel):
+    old_password: str
+    new_password: str
+
+
+@app.post("/api/password")
+def api_password(p: PasswordIn, authorization: str | None = Header(None)) -> dict:
+    """修改密码：校验旧密码 → 换 salt/hash → 吊销该账号所有旧 token。"""
+    user = current_user(authorization)
+    if len(p.new_password) < 6:
+        raise HTTPException(status_code=400, detail="新密码至少 6 位")
+    path = _find_user_file(user)
+    if path is None:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    info = json.loads(path.read_text(encoding="utf-8"))
+    _, digest = _hash_password(p.old_password, info["salt"])
+    if digest != info["hash"]:
+        raise HTTPException(status_code=401, detail="原密码不对")
+
+    salt, new_digest = _hash_password(p.new_password)
+    path.write_text(
+        json.dumps({"username": info["username"], "salt": salt, "hash": new_digest}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    # 改密码后所有设备都要重新登录：旧 token 一律作废
+    _revoke_user_tokens(user)
+    return {"ok": True, "token": _issue_token(user), "username": user}
 
 
 @app.post("/api/check")
@@ -2206,6 +2291,7 @@ function showLogin(msg){
 function hideLogin(){ $('login').classList.remove('on'); }
 
 function doLogout(msg){
+  if (TOKEN) fetch('/api/logout', {method:'POST', headers:{Authorization:'Bearer ' + TOKEN}}).catch(() => {});
   TOKEN = ''; ME = '';
   localStorage.removeItem('pk_token');
   localStorage.removeItem('pk_user');

@@ -27,6 +27,16 @@ def _register() -> dict:
 AUTH = _register()
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_hits():
+    """每个用例前清空限流计数：否则几十次注册会把 5 分钟额度占满，用例互相干扰。"""
+    from precheck import api as api_module
+
+    api_module._RATE_HITS.clear()
+    yield
+    api_module._RATE_HITS.clear()
+
+
 def _post(zip_bytes: bytes, route: str = "fast", deep: str = "false"):
     return client.post(
         "/api/check",
@@ -241,6 +251,78 @@ def test_teacher_batch_requires_login():
         files=[("submissions", ("a.md", b"# hi", "text/markdown"))],
     )
     assert r.status_code == 401
+
+
+def test_logout_revokes_token():
+    """退出登录要在服务端吊销 token：只清 localStorage 的话，抓到的 token 还能用 7 天。"""
+    auth = _register()
+    assert client.get("/api/me", headers=auth).status_code == 200
+    assert client.post("/api/logout", headers=auth).status_code == 200
+    assert client.get("/api/me", headers=auth).status_code == 401
+    assert client.post("/api/logout", headers=auth).status_code == 401
+
+
+def test_password_change_revokes_all_old_tokens():
+    """改密码后该账号所有旧 token 失效，旧密码也不能再登录。"""
+    name = "pw_" + uuid.uuid4().hex[:6]
+    r = client.post("/api/register", json={"username": name, "password": "test123456"})
+    old = {"Authorization": "Bearer " + r.json()["token"]}
+
+    changed = client.post(
+        "/api/password",
+        json={"old_password": "test123456", "new_password": "newpass789"},
+        headers=old,
+    )
+    assert changed.status_code == 200, changed.text
+    fresh = {"Authorization": "Bearer " + changed.json()["token"]}
+
+    assert client.get("/api/me", headers=old).status_code == 401
+    assert client.get("/api/me", headers=fresh).status_code == 200
+
+    bad_old = client.post("/api/login", json={"username": name, "password": "test123456"})
+    assert bad_old.status_code == 401
+    ok_new = client.post("/api/login", json={"username": name, "password": "newpass789"})
+    assert ok_new.status_code == 200
+
+
+def test_register_rejects_bad_names_and_case_duplicates():
+    name = "Case_" + uuid.uuid4().hex[:6]
+    assert client.post("/api/register", json={"username": name, "password": "test123456"}).status_code == 200
+    # 大小写不同也算重名：否则 "Case_x" 和 "case_x" 会变成两个能互相冒充的账号
+    assert client.post(
+        "/api/register", json={"username": name.upper(), "password": "test123456"}
+    ).status_code == 409
+    assert client.post(
+        "/api/register", json={"username": "a b", "password": "test123456"}
+    ).status_code == 400
+
+
+def test_rate_limits_are_tiered_and_independent():
+    """登录额度刷满不影响普通接口，反过来也一样。"""
+    from precheck import api as api_module
+
+    backup = dict(api_module._RATE_TIERS)
+    hits_backup = dict(api_module._RATE_HITS)
+    api_module._RATE_TIERS["/api/login"] = (2, 60.0)
+    api_module._RATE_HITS.clear()
+    try:
+        assert api_module._rate_hit("9.9.9.9", "/api/login") is True
+        assert api_module._rate_hit("9.9.9.9", "/api/login") is True
+        assert api_module._rate_hit("9.9.9.9", "/api/login") is False
+        assert api_module._rate_hit("9.9.9.9", "/api/me") is True
+    finally:
+        api_module._RATE_TIERS.clear()
+        api_module._RATE_TIERS.update(backup)
+        api_module._RATE_HITS.clear()
+        api_module._RATE_HITS.update(hits_backup)
+
+
+def test_teacher_allowlist_by_env(monkeypatch):
+    """配了 PRECHECK_TEACHERS 就只有名单内账号能进教师端。"""
+    monkeypatch.setenv("PRECHECK_TEACHERS", "someone_else")
+    assert client.get("/api/teacher/projects", headers=AUTH).status_code == 403
+    monkeypatch.setenv("PRECHECK_TEACHERS", "")
+    assert client.get("/api/teacher/projects", headers=AUTH).status_code == 200
 
 
 def test_assignment_upload_requires_login_but_demo_is_open():

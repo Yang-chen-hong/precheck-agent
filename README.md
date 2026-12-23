@@ -166,7 +166,7 @@ DeepTutor（fork）              ← 开源基座：同一套能力以扩展形�
 | Plan | Free |
 
 创建时需要填一个环境变量：`DEEPSEEK_API_KEY`（DeepSeek 的 API Key，不写进仓库）。
-其余（`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`PRECHECK_SEED_DEMO`）已在 `render.yaml` 里给好默认值。
+其余（`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`PRECHECK_SEED_DEMO`、`PRECHECK_TEACHERS`）已在 `render.yaml` 里给好默认值。
 
 部署后的入口：
 
@@ -180,9 +180,26 @@ DeepTutor（fork）              ← 开源基座：同一套能力以扩展形�
 
 - 闲置约 15 分钟后休眠，第一次访问要等约 1 分钟冷启动
 - 实例磁盘是临时的：`users/`、`teacher_data/`、`reports/` 重启后不保留
-  （需要持久化就升级付费实例并挂 Disk，或把数据放外部存储）
-- 默认**不创建**演示账号；需要演示时显式设 `PRECHECK_SEED_DEMO=1`（本仓库的 `render.yaml` 已显式开启，所以演示站仍有 `potato / 123456`）
-- 教师端 `/teacher` 及其接口需要登录：项目按老师账号隔离（`teacher_data` 里带 `owner`），未登录访问会跳回登录页
+  （需要持久化就升级付费实例并挂 Disk；再往后用户/Token/会话/项目记录应统一迁 PostgreSQL，
+  共享缓存与分布式限流用 Redis —— 不要为过渡先迁一次 SQLite）
+- 默认**不创建**演示账号：`render.yaml` 里 `PRECHECK_SEED_DEMO` 已设为 `0`，需要演示时临时改成 `1`，
+  并在演示结束后改回、检查线上是否残留 `potato` 账号
+- 教师端 `/teacher` 及其接口需要登录：项目按老师账号隔离（`teacher_data` 里带 `owner`），未登录访问会跳回登录页;
+  配置 `PRECHECK_TEACHERS=alice,bob` 后只有名单内账号能进教师端（留空 = 所有登录账号都可以，课程演示用）
+
+## 安全边界（当前版本做到哪一步）
+
+| 能力 | 现状 |
+|---|---|
+| 身份认证 | `Authorization: Bearer <token>`，PBKDF2-SHA256（20 万轮 + 随机盐），token 7 天过期并落盘 |
+| 退出与改密 | `POST /api/logout` 吊销当前 token；`POST /api/password` 改密后吊销该账号全部旧 token |
+| 权限隔离 | 报告下载校验 owner；会话缓存按 `(user, sid)` 分桶、磁盘按用户目录；教师项目按 `owner` 过滤 |
+| 限流 | 分级限流（登录 10/分、注册 10/5 分、AI 检查 10–30/分、普通查询 300/分）；登录失败 5 次锁 10 分钟 |
+| 匿名面 | `/api/assignment/check` 只放行内置示例（每 IP 每小时 10 次）；上传自己的稿件必须登录 |
+| 上传防护 | 单文件大小上限 + zip 炸弹防护（解压总量/文件数上限） |
+
+已知不足：限流与登录锁定是**进程内**计数（多副本部署要换 Redis）；`users/`、`reports/`、
+`teacher_data/` 是文件级持久化，免费实例的磁盘仍是临时的；密码策略只校验长度（≥6 位）。
 
 安全提醒：公网演示不要传真实学生的作业与个人信息；API Key 只在 Render 控制台里填，别写进代码。
 

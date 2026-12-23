@@ -51,6 +51,20 @@ def _optional_user(authorization: str | None = Header(None)) -> str | None:
         return None
 
 
+def _teacher(user: str = Depends(_current_user)) -> str:
+    """教师端准入：配置了 PRECHECK_TEACHERS 就只放行名单内的账号。
+
+    为什么不是"注册即教师"：教师端能看全班稿件，任何自助注册的账号都不该自动获得。
+    本地演示/课程作业不配这个变量时保持开放，部署时按需收紧。
+    """
+    import os
+
+    allow = {x.strip() for x in os.environ.get("PRECHECK_TEACHERS", "").split(",") if x.strip()}
+    if allow and user not in allow:
+        raise HTTPException(status_code=403, detail="当前账号没有教师端权限")
+    return user
+
+
 # 匿名体验配额：内置示例可以直接试，但每个 IP 每小时有上限，避免匿名刷模型调用。
 _ANON_WINDOW = 3600.0
 _ANON_LIMIT = 10
@@ -680,7 +694,7 @@ async def api_teacher_batch(
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
     submissions: list[UploadFile] = File(...),
-    user: str = Depends(_current_user),
+    user: str = Depends(_teacher),
 ):
     """教师端批量：一份要求 + 多份稿件 → 班级共性报告。
 
@@ -734,7 +748,7 @@ async def api_teacher_batch(
 
 
 @router.get("/api/teacher/projects/{pid}/report.md")
-def api_teacher_project_report(pid: str, user: str = Depends(_current_user)):
+def api_teacher_project_report(pid: str, user: str = Depends(_teacher)):
     """导出项目最近一次检查的 Markdown 报告（浏览器下载）。"""
     from urllib.parse import quote
 
@@ -766,7 +780,7 @@ def teacher_page() -> str:
 
 @router.post("/api/teacher/parse-document")
 async def api_teacher_parse_document(
-    file: UploadFile = File(...), user: str = Depends(_current_user)
+    file: UploadFile = File(...), user: str = Depends(_teacher)
 ):
     """把上传的要求/参考答案文件（docx/pdf/md/txt）解析成文本，回填到前端输入框。"""
     try:
@@ -796,7 +810,7 @@ def _parse_checks(raw: str | None) -> list[str]:
 
 
 @router.get("/api/teacher/projects")
-def api_teacher_projects(user: str = Depends(_current_user)):
+def api_teacher_projects(user: str = Depends(_teacher)):
     return {"ok": True, "projects": teacher_store.list_projects(owner=user)}
 
 
@@ -807,7 +821,7 @@ async def api_teacher_project_create(
     answer_key: str = Form(""),
     checks: str | None = Form(None),
     plugin: str = Form(""),
-    user: str = Depends(_current_user),
+    user: str = Depends(_teacher),
 ):
     if not requirement_text.strip():
         return JSONResponse({"ok": False, "error": "请填写老师的要求"}, status_code=400)
@@ -835,7 +849,7 @@ async def api_teacher_project_update(
     answer_key: str = Form(""),
     checks: str | None = Form(None),
     plugin: str = Form(""),
-    user: str = Depends(_current_user),
+    user: str = Depends(_teacher),
 ):
     current = teacher_store.get_project(pid, owner=user)
     if current is None:
@@ -860,14 +874,14 @@ async def api_teacher_project_update(
 
 
 @router.delete("/api/teacher/projects/{pid}")
-def api_teacher_project_delete(pid: str, user: str = Depends(_current_user)):
+def api_teacher_project_delete(pid: str, user: str = Depends(_teacher)):
     if not teacher_store.delete_project(pid, owner=user):
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
     return {"ok": True}
 
 
 @router.get("/api/teacher/projects/{pid}")
-def api_teacher_project_get(pid: str, user: str = Depends(_current_user)):
+def api_teacher_project_get(pid: str, user: str = Depends(_teacher)):
     project = teacher_store.get_project(pid, owner=user)
     if project is None:
         return JSONResponse({"ok": False, "error": "项目不存在"}, status_code=404)
@@ -878,7 +892,7 @@ def api_teacher_project_get(pid: str, user: str = Depends(_current_user)):
 async def api_teacher_project_batch(
     pid: str,
     submissions: list[UploadFile] = File(...),
-    user: str = Depends(_current_user),
+    user: str = Depends(_teacher),
 ):
     """在某个项目下跑一次班级检查，结果记入项目历史。"""
     project = teacher_store.get_project(pid, owner=user)

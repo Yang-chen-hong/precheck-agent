@@ -21,3 +21,7 @@ services:
       # 否则任何人可用默认弱口令登录。
       - key: PRECHECK_SEED_DEMO
         value: "0"
+      # 教师端准入名单（逗号分隔的用户名）。留空 = 所有登录账号都能进教师端（课程演示用）；
+      # 公网部署建议填上真实教师账号，否则任何自助注册的用户都能看全班稿件。
+      - key: PRECHECK_TEACHERS
+        value: ""
