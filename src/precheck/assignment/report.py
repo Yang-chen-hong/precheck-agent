@@ -15,13 +15,20 @@ VERDICT_ICON = {
     Verdict.not_applicable: "➖ 不适用",
 }
 
+_CN_NUM = "一二三四五六七八九十"
+
 
 def render_markdown(report: CheckReport) -> str:
     """渲染完整报告。"""
     lines: list[str] = []
     lines += _render_overview(report)
     lines += _render_detail(report)
-    lines += _render_priority(report)
+    index = 3
+    review = _render_review(report, index)
+    if review:
+        lines += review
+        index += 1
+    lines += _render_priority(report, index)
     lines += _render_footer(report)
     return "\n".join(lines).strip() + "\n"
 
@@ -30,6 +37,10 @@ def _render_overview(report: CheckReport) -> list[str]:
     total = len(report.rows)
     misses = report.missing_mandatory()
     partials = [row for row in report.rows if row.judgement.verdict is Verdict.partial]
+    reviews = [row for row in report.rows if row.judgement.needs_review]
+    avg_conf = (
+        sum(row.judgement.confidence for row in report.rows) / total if total else 0.0
+    )
     lines = [
         f"# 作业检查报告：{report.submission_name}",
         "",
@@ -39,6 +50,8 @@ def _render_overview(report: CheckReport) -> list[str]:
         f"- 达标率：**{report.pass_rate():.0%}**",
         f"- 硬性要求缺失：**{len(misses)} 条**",
         f"- 部分达标：{len(partials)} 条",
+        f"- 建议人工复核：{len(reviews)} 条",
+        f"- 平均置信度：{avg_conf:.2f}",
         f"- 风险等级：**{report.risk_level()}**",
     ]
     if report.rubric.deadline:
@@ -53,8 +66,8 @@ def _render_detail(report: CheckReport) -> list[str]:
     lines = [
         "## 二、逐条明细",
         "",
-        "| 编号 | 要求 | 判定 | 证据定位 | 修改建议 |",
-        "|---|---|---|---|---|",
+        "| 编号 | 要求 | 判定 | 置信度 | 证据定位 | 修改建议 |",
+        "|---|---|---|---|---|---|",
     ]
     for row in report.rows:
         lines.append(_row_to_markdown(row))
@@ -70,7 +83,8 @@ def _row_to_markdown(row: ReportRow) -> str:
     desc = _escape(item.desc) + f"（{tag}）"
     evidence = _evidence_cell(row)
     fix = _escape(judgement.fix_suggestion) if judgement.fix_suggestion else "—"
-    return f"| {item.id} | {desc} | {marker} | {evidence} | {fix} |"
+    confidence = f"{judgement.confidence:.2f}" + (" ⚑" if judgement.needs_review else "")
+    return f"| {item.id} | {desc} | {marker} | {confidence} | {evidence} | {fix} |"
 
 
 def _evidence_cell(row: ReportRow) -> str:
@@ -78,13 +92,48 @@ def _evidence_cell(row: ReportRow) -> str:
     if evidence.coverage.value == "none" or not evidence.evidence_quote:
         return "未找到相关段落"
     quote = _escape(_truncate(evidence.evidence_quote, 60))
-    location = _escape(evidence.evidence_location or "未标注位置")
-    return f"{location}：「{quote}」"
+    return f"{_escape(_evidence_position(evidence))}：「{quote}」"
 
 
-def _render_priority(report: CheckReport) -> list[str]:
+def _evidence_position(evidence) -> str:
+    """把「文件 · 章节 · 页码 · 字符区间」拼成一个人能核对的位置串。"""
+    parts: list[str] = []
+    if evidence.section:
+        parts.append(f"§{evidence.section}")
+    if evidence.page:
+        parts.append(f"第 {evidence.page} 页")
+    if evidence.start_offset is not None and evidence.end_offset is not None:
+        parts.append(f"字符 {evidence.start_offset}–{evidence.end_offset}")
+    if not parts and evidence.evidence_location:
+        parts.append(evidence.evidence_location)
+    if evidence.document:
+        parts.append(evidence.document)
+    return " · ".join(parts) or "未标注位置"
+
+
+def _render_review(report: CheckReport, index: int) -> list[str]:
+    rows = [row for row in report.rows if row.judgement.needs_review]
+    if not rows:
+        return []
+    lines = [
+        f"## {_CN_NUM[index - 1]}、建议人工复核",
+        "",
+        "> 以下条目的证据不足或来源冲突，系统没有把它们当作可靠结论，请老师/同学对照原文确认。",
+        "",
+    ]
+    for row in rows:
+        item = row.item
+        lines.append(
+            f"- **{item.id}** {item.desc} — {row.judgement.review_reason}"
+            f"（置信度 {row.judgement.confidence:.2f}）"
+        )
+    lines.append("")
+    return lines
+
+
+def _render_priority(report: CheckReport, index: int = 4) -> list[str]:
     rows = report.priority_rows()
-    lines = ["## 三、优先修改清单", ""]
+    lines = [f"## {_CN_NUM[index - 1]}、优先修改清单", ""]
     if not rows:
         lines.append("没有需要修改的条目，可以提交。")
         lines.append("")

@@ -87,17 +87,53 @@ class Rubric(BaseModel):
 
 
 class Evidence(BaseModel):
-    """第一段（evidence_locate）的输出：这条要求在稿件里有没有支撑。"""
+    """第一段（evidence_locate）的输出：这条要求在稿件里有没有支撑。
+
+    除了「找到了什么」，还要能回答「在哪」：
+    document / page / section / start_offset / end_offset 由 `locate()` 用确定性方法补齐，
+    人工复核时可以按偏移量直接跳回原文，不必再猜。
+    """
 
     item_id: str
     evidence_quote: str = Field(default="", description="稿件原文摘录，找不到时为空")
     evidence_location: str = Field(default="", description="章节/段落/页码，找不到时为空")
     coverage: Coverage = Coverage.none
+    document: str = Field(default="", description="证据来自哪份文件")
+    page: int | None = Field(default=None, ge=1, description="PDF 页码；没有分页信息时为 None")
+    section: str = Field(default="", description="引文所在章节标题")
+    start_offset: int | None = Field(default=None, ge=0, description="引文在稿件中的起始字符偏移")
+    end_offset: int | None = Field(default=None, ge=0, description="结束字符偏移（不含）")
 
     @field_validator("evidence_quote")
     @classmethod
     def _strip(cls, value: str) -> str:
         return (value or "").strip()
+
+    def locate(self, submission_text: str, document: str = "") -> "Evidence":
+        """用确定性方法补齐定位：字符偏移、页码、章节。
+
+        找不到引文就只填 document，不猜位置 —— 偏移量只对真实存在的引文有意义。
+        """
+        text = submission_text or ""
+        updates: dict[str, Any] = {"document": document or self.document}
+        quote = (self.evidence_quote or "").strip()
+        if quote and text:
+            start = text.find(quote)
+            if start < 0:
+                # 模型偶尔多带/少带首尾标点，退一步再用去掉空白后的短引文定位
+                compact = re.sub(r"\s+", "", quote)
+                if compact and compact != quote:
+                    stripped = re.sub(r"\s+", "", text)
+                    pos = stripped.find(compact)
+                    if pos >= 0:
+                        # 压缩文本的偏移不能直接用，放弃精确偏移，只保留章节
+                        start = -1
+            if start >= 0:
+                updates["start_offset"] = start
+                updates["end_offset"] = start + len(quote)
+                updates["section"] = _section_before(text, start)
+                updates["page"] = _page_of(text, start)
+        return self.model_copy(update=updates)
 
     def verified(self, submission_text: str) -> "Evidence":
         """用稿件原文校验引文；编造的引文一律降级为 none。
@@ -127,16 +163,31 @@ class Evidence(BaseModel):
             evidence_quote="",
             evidence_location="",
             coverage=Coverage.none,
+            document=self.document,
         )
 
 
 class Judgement(BaseModel):
-    """第二段（judge）的输出：只依据条目 + 证据给结论。"""
+    """第二段（judge）的输出：只依据条目 + 证据给结论。
+
+    confidence 是**校准后**的可靠度，不等于模型自报的把握：
+    confidence_parts 记录证据 / 模型 / 规则三路打分，needs_review 表示应人工复核。
+    """
 
     item_id: str
     verdict: Verdict
     reason: str = Field(description="一句话说明为什么是这个判定")
     fix_suggestion: str = Field(default="", description="具体怎么改，缺失时给出写法示例")
+    model_confidence: float | None = Field(
+        default=None, ge=0, le=1, description="模型自报把握（仅作参考，不直接当结论可靠度）"
+    )
+    confidence: float = Field(default=0.0, ge=0, le=1, description="校准后的可靠度")
+    confidence_parts: dict[str, float] = Field(
+        default_factory=dict, description="证据 / 模型 / 规则三路打分"
+    )
+    needs_review: bool = Field(default=False, description="是否建议人工复核")
+    review_reason: str = Field(default="", description="为什么需要复核")
+    source: str = Field(default="llm", description="判定来源：llm 或 rule")
 
 
 class ReportRow(BaseModel):
@@ -208,6 +259,28 @@ def _normalize(text: str) -> str:
     lowered = lowered.replace("，", ",").replace("。", ".").replace("：", ":")
     lowered = re.sub(r"\s+", "", lowered)
     return lowered
+
+
+_HEADING = re.compile(
+    r"^(?:#{1,6}\s*(?P<md>.+)|(?P<cn>[一二三四五六七八九十百]+[、.．]\s*\S.*)|"
+    r"(?P<num>\d+(?:\.\d+)*[、.．]?\s+[^\n]{1,40}))\s*$",
+    re.MULTILINE,
+)
+
+
+def _section_before(text: str, offset: int) -> str:
+    """找 offset 之前最近的一个章节标题；没有就返回空串。"""
+    title = ""
+    for match in _HEADING.finditer(text, 0, max(offset, 0)):
+        title = (match.group("md") or match.group("cn") or match.group("num") or "").strip()
+    return title[:60]
+
+
+def _page_of(text: str, offset: int) -> int | None:
+    """按分页符（PDF 抽取常用 \\f 分隔）估算页码；没有分页符则为 None。"""
+    if "\f" not in text:
+        return None
+    return text.count("\f", 0, max(offset, 0)) + 1
 
 
 def parse_rubric(raw: dict[str, Any]) -> tuple[Rubric, list[dict[str, Any]]]:

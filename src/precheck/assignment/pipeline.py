@@ -55,9 +55,19 @@ class CheckResult:
                     "coverage": row.evidence.coverage.value,
                     "evidence_quote": row.evidence.evidence_quote,
                     "evidence_location": row.evidence.evidence_location,
+                    "document": row.evidence.document,
+                    "page": row.evidence.page,
+                    "section": row.evidence.section,
+                    "start_offset": row.evidence.start_offset,
+                    "end_offset": row.evidence.end_offset,
                     "verdict": row.judgement.verdict.value,
                     "reason": row.judgement.reason,
                     "fix_suggestion": row.judgement.fix_suggestion,
+                    "confidence": row.judgement.confidence,
+                    "confidence_parts": row.judgement.confidence_parts,
+                    "needs_review": row.judgement.needs_review,
+                    "review_reason": row.judgement.review_reason,
+                    "source": row.judgement.source,
                 }
                 for row in self.report.rows
             ],
@@ -149,12 +159,24 @@ async def evaluate_with_rubric(
             verdict=verdict,
             reason=f"规则判定：{evidence_item.evidence_location or '确定性检查'}",
             fix_suggestion="" if verdict is Verdict.pass_ else "按规则检查结果补齐/修正（见证据位置）",
+            source="rule",
         )
 
-    rows = [
-        ReportRow(item=item, evidence=evidence[item.id], judgement=judgements[item.id])
-        for item in rubric.items
-    ]
+    # 证据驱动：把引文坐实到「文件 · 章节 · 字符偏移」，再按三路信号校准置信度。
+    # 低于门槛或证据不足的条目标记 needs_review，报告里单列，不混进自动结论。
+    from .confidence import calibrate
+
+    rows: list[ReportRow] = []
+    for item in rubric.items:
+        located = evidence[item.id].locate(submission_text, submission_name)
+        rule_item = computed.get(item.id)
+        rule_agrees = None
+        if rule_item is not None:
+            rule_agrees = verdict_of[rule_item.coverage] is judgements[item.id].verdict
+        judgement = calibrate(judgements[item.id], located, rule_agrees=rule_agrees)
+        evidence[item.id] = located
+        judgements[item.id] = judgement
+        rows.append(ReportRow(item=item, evidence=located, judgement=judgement))
     report = CheckReport(
         assignment_id=assignment_id,
         submission_name=submission_name,

@@ -200,6 +200,7 @@ def summarize(rubric: Rubric, results: list[dict[str, Any]]) -> dict[str, Any]:
             "pass_rate": round(report.pass_rate() * 100, 1),
             "missing": len(missing),
             "hard_missing": len(hard_missing),
+            "review": sum(1 for row in report.rows if row.judgement.needs_review),
             "risk": report.risk_level(),
             "top_issues": [row.item.desc[:40] for row in actionable[:2]],
         })
@@ -350,13 +351,13 @@ def render_class_report(summary: dict[str, Any], *, top_n: int = 12) -> str:
         "",
         "## 三、学生排名（达标率）",
         "",
-        "| 排名 | 学生 | 达标率 | 缺失条目 | 硬性缺失 | 风险 |",
-        "|---|---|---|---|---|---|",
+        "| 排名 | 学生 | 达标率 | 缺失条目 | 硬性缺失 | 待复核 | 风险 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for student in summary.get("ranking", []):
         lines.append(
             f"| {student['rank']} | {student['name']} | {student['pass_rate']}% | "
-            f"{student['missing']} | {student['hard_missing']} | {student['risk']} |"
+            f"{student['missing']} | {student['hard_missing']} | {student.get('review', 0)} | {student['risk']} |"
         )
 
     lines += ["", "## 四、教学建议（规则化生成，可逐条核对）", ""]

@@ -45,7 +45,9 @@ JUDGE_PROMPT_TEMPLATE = """请判定这条要求是否达标。
 - 位置：{evidence_location}
 
 【输出 JSON】
-{{"item_id": "{item_id}", "verdict": "达标|部分达标|缺失|不适用", "reason": "一句话理由", "fix_suggestion": "具体怎么改"}}
+{{"item_id": "{item_id}", "verdict": "达标|部分达标|缺失|不适用", "reason": "一句话理由", "fix_suggestion": "具体怎么改", "confidence": 0.0}}
+
+confidence 是 0–1 的把握程度，只作参考，最终可靠度会由系统按证据重新校准。
 
 现在输出 JSON。"""
 
@@ -119,7 +121,8 @@ async def _judge_one(
         if attempt < max_retries:
             prompt = (
                 f"你上一次的输出不是合法 JSON。请只输出 "
-                f'{{"item_id":"{item.id}","verdict":"达标|部分达标|缺失|不适用","reason":"...","fix_suggestion":"..."}}'
+                f'{{"item_id":"{item.id}","verdict":"达标|部分达标|缺失|不适用",'
+                f'"reason":"...","fix_suggestion":"...","confidence":0.0}}'
             )
 
     return Judgement(
@@ -127,6 +130,8 @@ async def _judge_one(
         verdict=Verdict.partial,
         reason="判定输出无法解析，已降级为部分达标，建议人工复核",
         fix_suggestion=_default_fix(item),
+        model_confidence=0.0,
+        source="llm",
     )
 
 
@@ -139,6 +144,7 @@ def _parse_judgement(payload: dict[str, Any], item: RubricItem) -> Judgement | N
 
     reason = str(payload.get("reason") or "").strip()
     fix = str(payload.get("fix_suggestion") or "").strip()
+    model_confidence = _as_confidence(payload.get("confidence"))
 
     # 逻辑一致性校验：coverage=none 却被判"达标"，这种自相矛盾直接纠正
     if verdict is Verdict.pass_ and not reason:
@@ -149,7 +155,17 @@ def _parse_judgement(payload: dict[str, Any], item: RubricItem) -> Judgement | N
         verdict=verdict,
         reason=reason or "（模型未给出理由）",
         fix_suggestion=fix or _default_fix(item),
+        model_confidence=model_confidence,
+        source="llm",
     )
+
+
+def _as_confidence(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(1.0, number))
 
 
 def _default_fix(item: RubricItem) -> str:
