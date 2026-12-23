@@ -124,6 +124,7 @@ _SECTION_HINTS = (
     "实验目的", "实验原理", "实验器材", "实验试剂", "实验步骤", "数据记录", "数据处理",
     "误差分析", "实验结论", "摘要", "关键词", "引言", "研究进展", "机制分析",
     "存在问题", "展望", "结论", "参考文献", "目录", "致谢",
+    "Conclusion", "References", "Abstract", "Appendix", "Methods", "Results", "Discussion",
 )
 _SECTION_DEMAND = ("包含", "包括", "须有", "应有", "章节", "一节", "分为", "由以下", "给出", "列出", "提供", "写明")
 _SECTION_QUANTITY = re.compile(
@@ -309,6 +310,182 @@ def _check_formula_units(item: RubricItem, text: str) -> Evidence | None:
     return None
 
 
+# ---------------- 英语作文结构确定性检查 ----------------
+
+_BODY_PARAS = re.compile(r"(?:至少|不少于|不低于)\s*(\d+)\s*个?\s*(?:body\s*paragraphs?|主体段|正文段)", re.I)
+_IN_TEXT_CITE = re.compile(
+    r"\(([A-Z][A-Za-z&.\-]+(?:\s*(?:&|and)\s*[A-Z][A-Za-z.\-]+)?(?:\s*et\s+al\.)?),\s*(?:19|20)\d{2}[a-z]?\)"
+)
+_REF_ENTRY = re.compile(r"^[A-Z][^\n]{0,90}\((?:19|20)\d{2}\)\.")
+_EXAMPLE_CUE = re.compile(r"for example|for instance|such as|e\.g\.|\([A-Z][^)]{0,60}(?:19|20)\d{2}\)", re.I)
+
+
+def _body_sections(text: str) -> list[tuple[str, str]]:
+    out = []
+    for heading, body in split_sections(text).items():
+        if heading.strip().lower().startswith("body"):
+            out.append((heading, body))
+    return out
+
+
+def _split_before_references(text: str) -> str:
+    for heading in split_sections(text):
+        if heading.strip().lower().rstrip("s") in ("reference", "参考文献"):
+            idx = text.find(heading)
+            if idx > 0:
+                return text[:idx]
+    return text
+
+
+def _reference_entries(text: str) -> list[str] | None:
+    for heading, body in split_sections(text).items():
+        if heading.strip().lower().rstrip("s") in ("reference", "参考文献"):
+            lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+            return lines
+    return None
+
+
+def _check_body_paragraph_count(item: RubricItem, text: str) -> Evidence | None:
+    m = _BODY_PARAS.search(item.desc or "")
+    if not m:
+        return None
+    need = int(m.group(1))
+    bodies = _body_sections(text)
+    if not bodies:
+        return Evidence(item_id=item.id, evidence_quote="", evidence_location="未找到 body paragraph 章节", coverage=Coverage.none)
+    n = len(bodies)
+    cov = Coverage.full if n >= need else Coverage.partial
+    return Evidence(
+        item_id=item.id,
+        evidence_quote=" / ".join(h for h, _ in bodies)[:120],
+        evidence_location=f"body paragraphs：{n} 个（要求 ≥{need}）",
+        coverage=cov,
+    )
+
+
+def _check_topic_sentence(item: RubricItem, text: str) -> Evidence | None:
+    if "topic sentence" not in (item.desc or "").lower():
+        return None
+    bodies = _body_sections(text)
+    if not bodies:
+        return None
+    ok, bad = [], []
+    for heading, body in bodies:
+        lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        first = lines[0] if lines else ""
+        first_sentence = re.split(r"(?<=[.!?])\s+", first)[0].strip()
+        if first_sentence and len(first_sentence.split()) >= 5:
+            ok.append(first_sentence)
+        else:
+            bad.append(heading)
+    if not ok:
+        return Evidence(item_id=item.id, evidence_quote="", evidence_location="各 body 段开头未找到完整主题句", coverage=Coverage.none)
+    return Evidence(
+        item_id=item.id,
+        evidence_quote=" / ".join(ok[:3])[:200],
+        evidence_location=f"{len(ok)}/{len(bodies)} 个 body 段有主题句" + (f"；缺：{'、'.join(bad)}" if bad else ""),
+        coverage=Coverage.full if not bad else Coverage.partial,
+    )
+
+
+def _check_body_examples(item: RubricItem, text: str) -> Evidence | None:
+    desc = (item.desc or "").lower()
+    if not (("example" in desc or "evidence" in desc or "例子" in desc or "证据" in desc) and ("body paragraph" in desc or "每段" in desc or "each" in desc)):
+        return None
+    bodies = _body_sections(text)
+    if not bodies:
+        return None
+    ok, bad = [], []
+    for heading, body in bodies:
+        if _EXAMPLE_CUE.search(body) or _IN_TEXT_CITE.search(body):
+            ok.append(heading)
+        else:
+            bad.append(heading)
+    if not ok:
+        return Evidence(item_id=item.id, evidence_quote="", evidence_location="各 body 段未见例子或证据", coverage=Coverage.none)
+    return Evidence(
+        item_id=item.id,
+        evidence_quote=" / ".join(ok)[:120],
+        evidence_location=f"{len(ok)}/{len(bodies)} 个 body 段有例子/引用",
+        coverage=Coverage.full if not bad else Coverage.partial,
+    )
+
+
+def _check_intext_citations(item: RubricItem, text: str) -> Evidence | None:
+    desc = item.desc or ""
+    if "in-text" not in desc.lower():
+        return None
+    m = re.search(r"(?:至少|不少于)\s*(\d+)\s*处", desc)
+    need = int(m.group(1)) if m else 3
+    body = _split_before_references(text)
+    found = _IN_TEXT_CITE.findall(body)
+    n = len(found)
+    cov = Coverage.full if n >= need else (Coverage.partial if n > 0 else Coverage.none)
+    return Evidence(
+        item_id=item.id,
+        evidence_quote="; ".join(found[:5])[:160],
+        evidence_location=f"正文文内引用 {n} 处（要求 ≥{need}）",
+        coverage=cov,
+    )
+
+
+def _check_references_list(item: RubricItem, text: str) -> Evidence | None:
+    desc = item.desc or ""
+    # 只接管英文议论文的 References/APA 条目；中文「参考文献 N 篇」仍走原文/模型判定，
+    # 避免标题写法不同（参考资料、无标题行）被误判成缺失。
+    if not ("references" in desc.lower() or "apa" in desc.lower()):
+        return None
+    if not any(k in desc for k in ("至少", "不少于", "条", "篇", "列表", "APA")):
+        return None
+    m = re.search(r"(?:至少|不少于)\s*(\d+)\s*(?:条|篇)", desc)
+    need = int(m.group(1)) if m else 3
+    entries = _reference_entries(text)
+    if entries is None:
+        return Evidence(item_id=item.id, evidence_quote="", evidence_location="未找到 References 章节", coverage=Coverage.none)
+    apa = [r for r in entries if _REF_ENTRY.match(r)]
+    n = len(entries)
+    cov = Coverage.full if n >= need and len(apa) >= need else (Coverage.partial if n > 0 else Coverage.none)
+    return Evidence(
+        item_id=item.id,
+        evidence_quote=" / ".join(entries[:3])[:200],
+        evidence_location=f"References {n} 条（要求 ≥{need}），其中 APA 形如 {len(apa)} 条",
+        coverage=cov,
+    )
+
+
+def _check_essay_title(item: RubricItem, text: str) -> Evidence | None:
+    desc = item.desc or ""
+    if "不含" in desc or "不计" in desc or "exclud" in desc.lower():
+        return None
+    if "英文标题" not in desc:
+        return None
+    m = re.search(r"^#\s+(.+)$", text, flags=re.M)
+    title = m.group(1).strip() if m else ""
+    if not title:
+        # docx/pdf 转成的纯文本没有 markdown 标题标记：首行是英文短句时视作标题
+        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        if first and re.fullmatch(r"[A-Za-z0-9 ,.'\"“”\-:;?!()&]+", first) and len(first.split()) >= 3:
+            title = first
+    if title:
+        return Evidence(
+            item_id=item.id,
+            evidence_quote=title[:80],
+            evidence_location="文档标题",
+            coverage=Coverage.full,
+        )
+    return Evidence(item_id=item.id, evidence_quote="", evidence_location="未找到英文标题", coverage=Coverage.none)
+
+
+_ESSAY_CHECKS = (
+    _check_body_paragraph_count,
+    _check_topic_sentence,
+    _check_body_examples,
+    _check_intext_citations,
+    _check_references_list,
+    _check_essay_title,
+)
+
+
 def precheck(items: list[RubricItem], facts: FormatFacts, text: str = "") -> dict[str, Evidence]:
     """对能算的条目直接给证据；算不出来的不返回，留给模型。"""
     result: dict[str, Evidence] = {}
@@ -367,7 +544,18 @@ def precheck(items: list[RubricItem], facts: FormatFacts, text: str = "") -> dic
                 result[item.id] = refs_evidence
                 continue
 
-        # 2.6) 公式 / 单位存在性：能算的直接算
+        # 2.6) 英语议论文结构：body 段数 / 主题句 / 段内例子 / 文内引用 / References / 英文标题
+        if text:
+            essay_evidence = None
+            for check in _ESSAY_CHECKS:
+                essay_evidence = check(item, text)
+                if essay_evidence is not None:
+                    break
+            if essay_evidence is not None:
+                result[item.id] = essay_evidence
+                continue
+
+        # 2.7) 公式 / 单位存在性：能算的直接算
         if text:
             formula_evidence = _check_formula_units(item, text)
             if formula_evidence is not None:
