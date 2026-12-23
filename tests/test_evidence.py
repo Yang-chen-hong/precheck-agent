@@ -60,6 +60,18 @@ def test_locate_missing_quote_keeps_no_offsets():
     assert ev.section == ""
 
 
+def test_contiguous_quote_落回原文的连续片段():
+    from precheck.assignment.schemas import contiguous_quote
+
+    joined = "3.1 结果分析：本次实验测得的数据与理论值偏差在 5% 以内。 / 可以认为模型有效。"
+    out = contiguous_quote(TEXT, joined)
+    assert out in TEXT  # 拼接引文在原文里不连续，必须退化成一个真实片段
+    assert "本次实验测得" in out
+
+    keep = contiguous_quote(TEXT, "原文里没有这句")
+    assert keep == "原文里没有这句"  # 找不到就原样保留，交给核验判假
+
+
 def test_calibrate_rule_missing_is_confident():
     ev = Evidence(item_id="R1", coverage=Coverage.none)
     judgement = Judgement(

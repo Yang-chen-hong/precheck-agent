@@ -266,6 +266,27 @@ def _normalize(text: str) -> str:
     return lowered
 
 
+def contiguous_quote(text: str, quote: str, limit: int = 200) -> str:
+    """把拼接出来的引文落回原文里的连续片段。
+
+    规则通道为了让人看懂，会拼「章节标题：正文」或多行用 " / " 连接；
+    这种字符串在原文里并不连续，按"是否能逐字定位"的口径会被算成编造。
+    这里按分隔符拆开、取最长的一段真实存在的片段，宁可短一点，也不能假。
+    """
+    candidate = (quote or "").strip()
+    if not candidate or not text:
+        return candidate
+    if candidate in text:
+        return candidate[:limit]
+    parts = [p.strip() for p in re.split(r"\s*/\s*|[：:]\s*|\n+", candidate) if p.strip()]
+    parts.sort(key=len, reverse=True)
+    for part in parts:
+        index = text.find(part)
+        if index >= 0:
+            return text[index : index + limit]
+    return candidate[:limit]
+
+
 _HEADING = re.compile(
     r"^(?:#{1,6}\s*(?P<md>.+)|(?P<cn>[一二三四五六七八九十百]+[、.．]\s*\S.*)|"
     r"(?P<num>\d+(?:\.\d+)*[、.．]?\s+[^\n]{1,40}))\s*$",

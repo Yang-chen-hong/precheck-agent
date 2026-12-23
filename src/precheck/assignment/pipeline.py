@@ -17,7 +17,16 @@ from .format_checks import collect_facts, precheck
 from .judge import judge_items
 from .report import render_markdown
 from .requirement_extractor import extract_requirement
-from .schemas import CheckReport, Coverage, Evidence, Judgement, ReportRow, Rubric, Verdict
+from .schemas import (
+    CheckReport,
+    Coverage,
+    Evidence,
+    Judgement,
+    ReportRow,
+    Rubric,
+    Verdict,
+    contiguous_quote,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +181,14 @@ async def evaluate_with_rubric(
     rows: list[ReportRow] = []
     rule_agrees_map: dict[str, bool | None] = {}
     for item in rubric.items:
-        located = evidence[item.id].locate(submission_text, submission_name)
+        evidence_item = evidence[item.id]
+        # 规则通道的引文是为可读性拼的（"章节：正文" / 多行用 / 连接），原文里不连续；
+        # 统一回退到连续片段，保证报告里每条引文都能逐字核对（幻觉率口径）。
+        if evidence_item.evidence_quote:
+            fixed = contiguous_quote(document_context, evidence_item.evidence_quote)
+            if fixed != evidence_item.evidence_quote:
+                evidence_item = evidence_item.model_copy(update={"evidence_quote": fixed})
+        located = evidence_item.locate(submission_text, submission_name)
         rule_item = computed.get(item.id)
         rule_agrees = None
         if rule_item is not None:
