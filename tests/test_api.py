@@ -75,10 +75,28 @@ def test_api_matches_pipeline():
 
 def test_report_roundtrip():
     body = _post((CASES / "case-01_mild.zip").read_bytes()).json()
-    r = client.get(body["report_url"])
+    r = client.get(body["report_url"], headers=AUTH)
     assert r.status_code == 200
     assert "提交包预检报告" in r.text
     assert "R01" in r.text
+
+
+def test_report_requires_login_and_ownership():
+    """报告下载：未登录 401；别人拿到 ID 也读不到（404），不能靠猜 ID 越权。"""
+    body = _post((CASES / "case-01_mild.zip").read_bytes()).json()
+    url = body["report_url"]
+
+    assert client.get(url).status_code == 401
+
+    other = _register()
+    assert client.get(url, headers=other).status_code == 404
+    assert client.get(url, headers=AUTH).status_code == 200
+
+
+def test_report_id_traversal_rejected():
+    """ID 只接受 hex，防止 ../ 之类的路径穿越。"""
+    for bad in ["..%2Fusers%2Fsecret", "abc/../../etc/passwd", "deadbeefdead"]:
+        assert client.get("/api/report/" + bad, headers=AUTH).status_code in {404, 405}
 
 
 def test_reject_non_zip_suffix():
@@ -103,7 +121,8 @@ def test_reject_unknown_route():
 
 
 def test_report_404():
-    assert client.get("/api/report/deadbeefdead").status_code == 404
+    assert client.get("/api/report/deadbeefdead").status_code == 401
+    assert client.get("/api/report/deadbeefdead", headers=AUTH).status_code == 404
 
 
 def test_delete_session():
@@ -212,4 +231,37 @@ def test_login_lockout_after_repeated_failures():
         assert r.status_code == 401, r.text
     r = client.post("/api/login", json={"username": name, "password": "test123456"})
     assert r.status_code == 429, r.text
+
+
+def test_teacher_batch_requires_login():
+    """旧批量接口会跑全班判定，必须登录。"""
+    r = client.post(
+        "/api/teacher/batch",
+        data={"requirement_text": "要求", "answer_key": ""},
+        files=[("submissions", ("a.md", b"# hi", "text/markdown"))],
+    )
+    assert r.status_code == 401
+
+
+def test_assignment_upload_requires_login_but_demo_is_open():
+    """作业检查：上传自己的稿件要登录；匿名只放行内置示例（示例这里不打模型，只验门禁）。"""
+    r = client.post(
+        "/api/assignment/check",
+        data={"with_learning": "false"},
+        files={
+            "requirement": ("r.md", b"# \xe8\xa6\x81\xe6\xb1\x82", "text/markdown"),
+            "submission": ("s.md", b"# \xe7\xa8\xbf\xe4\xbb\xb6", "text/markdown"),
+        },
+    )
+    assert r.status_code == 401
+    assert "登录" in r.json()["error"]
+
+
+def test_assignment_session_requires_login():
+    r = client.post("/api/assignment/session", data={"case_id": ""})
+    assert r.status_code == 401
+
+
+def test_llm_test_requires_login():
+    assert client.post("/api/llm/test").status_code == 401
 

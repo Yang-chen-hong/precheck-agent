@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from .assignment import DocumentParseError, parse_document, run_check
@@ -39,6 +39,35 @@ def _current_user(authorization: str | None = Header(None)) -> str:
     from .api import current_user
 
     return current_user(authorization)
+
+
+def _optional_user(authorization: str | None = Header(None)) -> str | None:
+    """可选登录：带有效 token 就返回用户名，没带/失效返回 None（匿名），不抛 401。"""
+    if not authorization:
+        return None
+    try:
+        return _current_user(authorization)
+    except HTTPException:
+        return None
+
+
+# 匿名体验配额：内置示例可以直接试，但每个 IP 每小时有上限，避免匿名刷模型调用。
+_ANON_WINDOW = 3600.0
+_ANON_LIMIT = 10
+_ANON_HITS: dict[str, list[float]] = {}
+
+
+def _anon_wait(ip: str) -> int:
+    """返回还需等待的秒数；0 表示这次可以用。"""
+    import time
+
+    now = time.time()
+    hits = [t for t in _ANON_HITS.get(ip, ()) if now - t < _ANON_WINDOW]
+    _ANON_HITS[ip] = hits
+    if len(hits) >= _ANON_LIMIT:
+        return int(_ANON_WINDOW - (now - hits[0])) + 1
+    hits.append(now)
+    return 0
 
 BENCH_DIR = Path(__file__).resolve().parent.parent.parent / "bench" / "assignment" / "data_real"
 
@@ -162,12 +191,34 @@ def api_assignment_cases() -> dict[str, Any]:
 
 @router.post("/api/assignment/check")
 async def api_assignment_check(
+    request: Request,
     case_id: str = Form(""),
     with_learning: str = Form("true"),
     requirement: UploadFile | None = File(None),
     submission: UploadFile | None = File(None),
+    user: str | None = Depends(_optional_user),
 ) -> JSONResponse:
-    """上传两份文档或选一个内置案例，返回报告与补练闭环。"""
+    """上传两份文档或选一个内置案例，返回报告与补练闭环。
+
+    匿名只开放内置示例（有配额）；上传自己的稿件要求登录 ——
+    否则谁都能匿名触发几十次模型调用。
+    """
+    if not case_id and not user:
+        return JSONResponse(
+            {"ok": False, "error": "上传自己的稿件需要先登录；内置示例可以直接体验"},
+            status_code=401,
+        )
+    if not user:
+        ip = request.client.host if request.client else "unknown"
+        wait = _anon_wait(ip)
+        if wait:
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "error": f"匿名体验每小时 {_ANON_LIMIT} 次，请 {wait} 秒后再试；登录后不限次数",
+                },
+                status_code=429,
+            )
     tmpdir = Path(tempfile.mkdtemp(prefix="assign-"))
     try:
         if case_id:
@@ -385,8 +436,13 @@ async def api_assignment_session(
     submission: UploadFile | None = File(None),
     case_id: str = Form(""),
     thread_id: str = Form(""),
+    user: str = Depends(_current_user),
 ) -> JSONResponse:
-    """在对话里发起一次作业检查：跑完建会话，之后走 /api/chat 追问。"""
+    """在对话里发起一次作业检查：跑完建会话，之后走 /api/chat 追问。
+
+    必须登录，会话按用户隔离 —— 这个接口会创建可被 /api/chat 读写的会话，
+    匿名开放等于允许任何人往别人的对话里写东西。
+    """
     import uuid
 
     from . import api as api_module  # 延迟导入，避免与 api.py 循环依赖
@@ -440,14 +496,16 @@ async def api_assignment_session(
         except Exception as exc:  # noqa: BLE001 - 闭环失败不影响检查
             learning = {"error": str(exc)}
 
-        # 复检：同一个对话里再传一次，和上一次比
-        previous = api_module._anon_get(thread_id) if thread_id else None
+        # 复检：同一个对话里再传一次，和上一次比（只查当前用户自己的会话）
+        previous = None
+        if thread_id:
+            previous = api_module._cache_get(user, thread_id) or api_module._load_session(
+                user, thread_id
+            )
         sid = thread_id if previous else uuid.uuid4().hex[:12]
         delta = _build_delta(previous, rows)
 
-        report_dir = api_module.REPORT_DIR
-        report_dir.mkdir(exist_ok=True)
-        (report_dir / f"{sid}.md").write_text(result.markdown, encoding="utf-8")
+        api_module._write_report(sid, result.markdown, owner=user, name=submission_name)
 
         session = build_assignment_session(
             rows,
@@ -466,7 +524,8 @@ async def api_assignment_session(
         ]
         session["messages"] = history
         session["checks"] = int((previous or {}).get("checks", 0)) + 1
-        api_module._anon_put(sid, session)
+        api_module._cache_put(user, sid, session)
+        api_module._persist_session(user, sid, session)
 
         return JSONResponse(
             {
@@ -563,7 +622,7 @@ button:disabled{opacity:.5;cursor:default}
     </div>
     <button id="go">开始检查</button>
   </div>
-  <div class="hint">示例自带人工标注真值；上传模式会用真实文件名参与「命名规范」判定。</div>
+  <div class="hint">示例可直接体验；上传自己的稿件需先登录（报告含原文定位，不对匿名开放）。</div>
 </div>
 
 <div id="status" class="hint"></div>
@@ -587,7 +646,8 @@ $('go').onclick = async () => {
     fd.append('with_learning','true');
     if($('req').files[0]) fd.append('requirement',$('req').files[0]);
     if($('sub').files[0]) fd.append('submission',$('sub').files[0]);
-    const r=await fetch('/api/assignment/check',{method:'POST',body:fd});
+    const h={}; const tk=localStorage.getItem('pk_token'); if(tk) h['Authorization']='Bearer '+tk;
+    const r=await fetch('/api/assignment/check',{method:'POST',body:fd,headers:h});
     const j=await r.json();
     if(!j.ok){ $('status').innerHTML='<span class="err">'+j.error+'</span>'; return; }
     const s=j.summary;
@@ -620,10 +680,12 @@ async def api_teacher_batch(
     requirement_text: str = Form(""),
     answer_key: str = Form(""),
     submissions: list[UploadFile] = File(...),
+    user: str = Depends(_current_user),
 ):
     """教师端批量：一份要求 + 多份稿件 → 班级共性报告。
 
     要求文档只抽一次 rubric，全班复用（省调用，且条目编号一致才能横向统计）。
+    必须登录：一次最多 60 份稿件 × 逐条判定，匿名开放等于白送算力。
     """
     if not submissions:
         return JSONResponse({"ok": False, "error": "请至少上传一份稿件"}, status_code=400)

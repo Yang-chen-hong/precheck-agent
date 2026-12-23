@@ -17,6 +17,7 @@ services:
         value: https://api.deepseek.com/v1
       - key: DEEPSEEK_MODEL
         value: deepseek-chat
-      # 首次启动时建一个演示账号 potato / 123456（公网演示用；设 0 关闭）
+      # 演示账号 potato / 123456 只在本地演示时手动设 1；公网部署保持关闭，
+      # 否则任何人可用默认弱口令登录。
       - key: PRECHECK_SEED_DEMO
-        value: "1"
+        value: "0"

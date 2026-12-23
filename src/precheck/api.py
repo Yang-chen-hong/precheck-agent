@@ -59,8 +59,20 @@ app.include_router(assignment_router)  # 第二条能力线：作业要求检查
 
 
 # ---- 限流：每个 IP 每分钟最多 N 次 /api 请求（防刷、防误用） ----
+# 会触发模型调用的"重接口"单独用更严的额度，避免匿名用户 300 次/分钟地烧 token。
 _RATE_WINDOW = 60.0
 _RATE_MAX = 300
+_RATE_HEAVY_MAX = 30
+_RATE_HEAVY_PATHS = {
+    "/api/check",
+    "/api/chat",
+    "/api/chat/stream",
+    "/api/assignment/check",
+    "/api/assignment/session",
+    "/api/teacher/batch",
+    "/api/login",
+    "/api/register",
+}
 _RATE_HITS: dict[str, list[float]] = {}
 
 
@@ -68,12 +80,15 @@ _RATE_HITS: dict[str, list[float]] = {}
 async def _rate_limit_middleware(request, call_next):
     if request.url.path.startswith("/api/"):
         ip = request.client.host if request.client else "unknown"
+        heavy = request.url.path in _RATE_HEAVY_PATHS
+        key = f"{ip}|heavy" if heavy else f"{ip}|all"
+        limit = _RATE_HEAVY_MAX if heavy else _RATE_MAX
         now = time.time()
-        hits = [t for t in _RATE_HITS.get(ip, ()) if now - t < _RATE_WINDOW]
-        if len(hits) >= _RATE_MAX:
+        hits = [t for t in _RATE_HITS.get(key, ()) if now - t < _RATE_WINDOW]
+        if len(hits) >= limit:
             return JSONResponse({"detail": "请求过于频繁，请稍后再试"}, status_code=429)
         hits.append(now)
-        _RATE_HITS[ip] = hits
+        _RATE_HITS[key] = hits
     return await call_next(request)
 
 
@@ -120,19 +135,6 @@ def _cache_put(user: str, sid: str, session: dict) -> None:
 
 def _cache_drop(user: str, sid: str) -> None:
     SESSIONS.pop((user, sid), None)
-
-
-# 匿名会话：/assignment 页面不需要登录，这类会话没有归属用户，单独放一个桶。
-# 登录用户的会话一律走 (user, sid) 分桶，两者不混用。
-ANON_SESSIONS: dict[str, dict] = {}
-
-
-def _anon_get(sid: str) -> dict | None:
-    return ANON_SESSIONS.get(sid)
-
-
-def _anon_put(sid: str, session: dict) -> None:
-    ANON_SESSIONS[sid] = session
 
 
 # 单个上传文件的大小上限。压缩包解压后的总量在 assignment_api 里另外限制。
@@ -262,6 +264,30 @@ def _load_session(user: str, sid: str) -> dict | None:
         return None
 
 
+_REPORT_ID = re.compile(r"^[0-9a-f]{8,32}$")
+
+
+def _write_report(rid: str, markdown: str, *, owner: str, name: str = "") -> None:
+    """报告落盘，并写一份归属元信息。
+
+    下载接口靠这份元信息判断"这份报告是不是你的"：只知道 ID 不足以读到内容。
+    """
+    REPORT_DIR.mkdir(exist_ok=True)
+    (REPORT_DIR / f"{rid}.md").write_text(markdown, encoding="utf-8")
+    (REPORT_DIR / f"{rid}.json").write_text(
+        json.dumps({"owner": owner, "name": name, "at": time.time()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _report_owner(rid: str) -> str:
+    try:
+        meta = json.loads((REPORT_DIR / f"{rid}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str((meta or {}).get("owner") or "")
+
+
 # ---------- 端点 ----------
 
 @app.get("/healthz")
@@ -283,8 +309,11 @@ def healthz() -> dict:
 
 
 @app.post("/api/llm/test")
-async def api_llm_test() -> dict:
-    """用当前配置（请求头里的用户 Key，或服务端环境变量）试调一次模型。"""
+async def api_llm_test(user: str = Depends(current_user)) -> dict:
+    """用当前配置（请求头里的用户 Key，或服务端环境变量）试调一次模型。
+
+    必须登录：这个接口会按请求头里的 base_url 外连，匿名开放等于给了一个可探测内网的出口。
+    """
     try:
         from .assignment.llm import call_llm
 
@@ -417,7 +446,7 @@ def api_check(
             semantic_total=semantic_total,
         )
         REPORT_DIR.mkdir(exist_ok=True)
-        (REPORT_DIR / f"{rid}.md").write_text(markdown, encoding="utf-8")
+        _write_report(rid, markdown, owner=user, name=file.filename or "submission.zip")
 
         # 建会话：后续追问都基于这一份结果，避免重复解包
         stats = stats_of(findings)
@@ -556,13 +585,9 @@ def api_session_messages(sid: str, user: str = Depends(current_user)) -> dict:
 @app.post("/api/chat")
 def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
     """对话。带提交包就围绕检查结果回答，不带也能纯聊天/答疑。"""
-    # 只认当前用户自己的会话：命中缓存也要按 (user, sid) 取，避免跨用户越权。
-    # 匿名会话（/assignment 页面创建，没有归属用户）单独走 anon 桶。
-    session = (
-        _cache_get(user, payload.session_id)
-        or _load_session(user, payload.session_id)
-        or _anon_get(payload.session_id)
-    )
+    # 只认当前用户自己的会话（缓存按 (user, sid) 分桶，磁盘再按用户目录隔离）。
+    # 匿名桶（/assignment 页面）不在这里兜底：登录接口不能读匿名会话，否则跨用户可越权。
+    session = _cache_get(user, payload.session_id) or _load_session(user, payload.session_id)
     if session is None:
         # 还没上传提交包：建一个空会话，支持知识点答疑、工具问答、闲聊
         session = build_session([], {"critical": 0, "warning": 0, "suggestion": 0}, False, "", "")
@@ -587,11 +612,7 @@ def api_chat(payload: ChatIn, user: str = Depends(current_user)) -> dict:
 @app.post("/api/chat/stream")
 async def api_chat_stream(payload: ChatIn, user: str = Depends(current_user)):
     """流式追问（SSE）。作业检查会话走模型+工具，逐字吐出；其他会话一次性输出。"""
-    session = (
-        _cache_get(user, payload.session_id)
-        or _load_session(user, payload.session_id)
-        or _anon_get(payload.session_id)
-    )
+    session = _cache_get(user, payload.session_id) or _load_session(user, payload.session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
     session.setdefault("messages", [])
@@ -638,9 +659,16 @@ async def api_chat_stream(payload: ChatIn, user: str = Depends(current_user)):
 
 
 @app.get("/api/report/{report_id}", response_class=PlainTextResponse)
-def api_report(report_id: str) -> str:
+def api_report(report_id: str, user: str = Depends(current_user)) -> str:
+    """下载报告：必须登录，且只能读自己的。
+
+    没有归属信息的报告（历史文件、匿名检查）一律按"不存在"处理 ——
+    之前这里不校验身份，任何人拿到 ID 都能读别人的报告。
+    """
+    if not _REPORT_ID.match(report_id or ""):
+        raise HTTPException(status_code=404, detail="报告不存在")
     path = REPORT_DIR / f"{report_id}.md"
-    if not path.exists():
+    if not path.exists() or _report_owner(report_id) != user:
         raise HTTPException(status_code=404, detail="报告不存在")
     return path.read_text(encoding="utf-8")
 
@@ -1612,6 +1640,27 @@ function esc(s){
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 function fmt(t){ return esc(t).replace(/\n/g,'<br>'); }
+
+/* 报告下载现在要带登录头：普通 <a> 打不开，改成 fetch + Blob 另存 */
+async function openReport(url){
+  try{
+    const r = await fetch(url, {headers: TOKEN ? {Authorization:'Bearer ' + TOKEN} : {}});
+    if (!r.ok){
+      toast(r.status === 401 ? '登录已过期，请重新登录' : '报告读取失败（' + r.status + '）');
+      return;
+    }
+    const name = 'report-' + (url.split('/').pop() || 'download') + '.md';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([await r.text()], {type:'text/markdown;charset=utf-8'}));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }catch(e){ toast('报告读取失败：' + e); }
+}
+document.addEventListener('click', e => {
+  const a = e.target && e.target.closest ? e.target.closest('a[href^="/api/report/"]') : null;
+  if (a){ e.preventDefault(); openReport(a.getAttribute('href')); }
+});
 
 /* ---------- 网络（带登录） ---------- */
 function authH(extra){
