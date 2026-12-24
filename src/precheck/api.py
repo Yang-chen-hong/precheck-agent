@@ -935,7 +935,7 @@ INDEX_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>学生工作台 · 作业 · 资料 · 课表 · 复盘</title>
+<title>PrecheckAgent · AI 作业预检与证据定位</title>
 <style>
 /* ================= 设计令牌 ================= */
 :root{
@@ -1371,23 +1371,65 @@ body.over .empty{border-color:var(--accent);background:var(--accent-bg)}
 .ntask .add:hover{filter:brightness(1.06)}
 .dhint{font-size:10.5px;color:var(--dim2);padding:2px 15px 14px;line-height:1.7}
 
-/* ================= 登录 ================= */
+/* ================= 首页（未登录）：产品介绍 + 登录 ================= */
 .login{
-  position:fixed;inset:0;z-index:100;display:none;place-items:center;
+  position:fixed;inset:0;z-index:100;display:none;overflow-y:auto;overscroll-behavior:contain;
   background-color:var(--bg);
   background-image:
-    linear-gradient(180deg,rgba(10,11,14,.68) 0%,rgba(10,11,14,.84) 100%),
-    radial-gradient(900px 500px at 50% -20%, var(--accent-bg), transparent 65%),
+    radial-gradient(860px 440px at 12% -10%, var(--accent-bg), transparent 62%),
+    linear-gradient(180deg,rgba(10,11,14,.80) 0%,rgba(10,11,14,.93) 100%),
     url("/static/bg-dark.jpg?v=2");
   background-size:cover;background-position:center;background-attachment:fixed;
 }
 html[data-theme="light"] .login{
   background-image:
-    linear-gradient(180deg,rgba(247,247,244,.62) 0%,rgba(247,247,244,.80) 100%),
-    radial-gradient(900px 500px at 50% -20%, var(--accent-bg), transparent 65%),
+    radial-gradient(860px 440px at 12% -10%, var(--accent-bg), transparent 62%),
+    linear-gradient(180deg,rgba(247,247,244,.86) 0%,rgba(247,247,244,.95) 100%),
     url("/static/bg-light.jpg?v=2");
 }
-.login.on{display:grid}
+.login.on{display:block}
+.lp{max-width:1120px;margin:0 auto;padding:0 28px 64px}
+.lp-top{display:flex;align-items:center;gap:10px;padding:22px 0}
+.lp-brand{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:650;letter-spacing:-.01em}
+.lp-brand .logo{width:30px;height:30px;border-radius:9px;font-size:14px}
+.lp-brand b{color:var(--accent);font-weight:700}
+.lp-pill{
+  margin-left:auto;font-size:11px;color:var(--dim2);border:1px solid var(--line);
+  border-radius:99px;padding:5px 11px;letter-spacing:.04em;background:rgba(255,255,255,.02);
+}
+.lp-hero{display:grid;grid-template-columns:1.06fr .94fr;gap:54px;align-items:center;padding:40px 0 54px}
+.lp-eyebrow{font-size:10.8px;letter-spacing:.17em;color:var(--accent);font-weight:650;margin-bottom:15px}
+.lp-hero h1{margin:0 0 15px;font-size:38px;line-height:1.24;letter-spacing:-.035em;font-weight:700}
+.lp-hero h1 em{font-style:normal;color:var(--accent)}
+.lp-lead{margin:0;color:var(--dim);font-size:14.4px;line-height:1.85;max-width:47ch}
+.lp-steps{list-style:none;margin:26px 0 0;padding:0;display:grid;gap:12px;max-width:442px}
+.lp-steps li{display:flex;gap:12px;align-items:flex-start}
+.lp-steps .sn{
+  width:22px;height:22px;flex:none;border-radius:7px;display:grid;place-items:center;
+  font-size:11.5px;font-weight:700;color:var(--accent);
+  border:1px solid var(--accent-line);background:var(--accent-bg);
+}
+.lp-steps b{display:block;font-size:13px;font-weight:600}
+.lp-steps em{display:block;font-style:normal;font-size:12.2px;color:var(--dim2);line-height:1.68;margin-top:2px}
+.lp-auth{display:flex;flex-direction:column;gap:10px}
+.lp-auth .lcard{width:100%;max-width:none}
+.lp-trust{text-align:center;font-size:11px;color:var(--dim2);line-height:1.7}
+.lp-feats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:6px}
+.lp-feat{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:18px 18px 20px}
+.lp-feat .fi{
+  width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
+  background:var(--accent-bg);color:var(--accent);border:1px solid var(--accent-line);
+}
+.lp-feat .fi svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round}
+.lp-feat h4{margin:11px 0 6px;font-size:13.4px;font-weight:650}
+.lp-feat p{margin:0;font-size:12.3px;color:var(--dim2);line-height:1.76}
+@media(max-width:900px){
+  .lp-hero{grid-template-columns:1fr;gap:32px;padding:24px 0 34px}
+  .lp-hero h1{font-size:30px}
+  .lp-feats{grid-template-columns:1fr}
+  .lp{padding:0 20px 48px}
+}
 .lcard{
   width:352px;max-width:92vw;background:var(--panel);border:1px solid var(--line);
   border-radius:16px;padding:30px 26px 24px;text-align:center;box-shadow:var(--shadow);
@@ -1430,7 +1472,115 @@ html[data-theme="light"] .login{
 }
 .toast.on{opacity:1;transform:translate(-50%,0)}
 
+/* ================= 导航分组 ================= */
+.nsep{width:30px;height:1px;background:var(--line);margin:9px 0 8px}
+
+/* ================= 工作台 ================= */
+.vhead-row{display:flex;align-items:flex-start;gap:14px}
+.vhead-row>div:first-child{min-width:0}
+.vbadge{flex:none;margin-left:auto;font-size:11.5px;color:var(--dim2);border:1px solid var(--line);
+  border-radius:99px;padding:5px 11px;background:var(--panel);white-space:nowrap}
+.newcheck{
+  position:relative;border:1px dashed var(--line2);border-radius:16px;background:var(--panel);
+  padding:32px 22px 26px;text-align:center;transition:border-color .16s,background .16s;
+}
+.newcheck:hover,.newcheck.hot{border-color:var(--accent-line);background:var(--accent-bg)}
+.newcheck .nc-ico{
+  width:46px;height:46px;margin:0 auto 14px;border-radius:13px;display:grid;place-items:center;
+  background:var(--accent-bg);border:1px solid var(--accent-line);color:var(--accent);
+  font-size:20px;line-height:1;
+}
+.newcheck h3{margin:0 0 6px;font-size:16px;font-weight:650;letter-spacing:-.01em}
+.newcheck p{margin:0 0 18px;color:var(--dim2);font-size:12.8px}
+.nc-acts{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}
+.nc-deep{font-size:12.3px;color:var(--dim);display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.nc-hint{margin-top:13px;font-size:11.2px;color:var(--dim2)}
+.sect-head{display:flex;align-items:center;justify-content:space-between;margin:26px 0 10px}
+.sect-head h3{margin:0;font-size:13.5px;font-weight:650;letter-spacing:-.01em}
+.flowline{display:flex;align-items:center;gap:8px;margin-top:22px;font-size:11.6px;color:var(--dim2);flex-wrap:wrap}
+.flowline b{color:var(--dim);font-weight:600}
+.flowline .ar{color:var(--line2)}
+.rp-list{display:flex;flex-direction:column;gap:2px}
+.rp{
+  display:flex;align-items:center;gap:12px;width:100%;text-align:left;font-family:inherit;
+  padding:12px 13px;border:1px solid transparent;border-radius:10px;background:transparent;
+  color:inherit;cursor:pointer;transition:background .14s,border-color .14s;
+}
+.rp:hover{background:var(--panel);border-color:var(--line)}
+.rp-t{flex:1;min-width:0}
+.rp-t b{display:block;font-size:13.2px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-t span{font-size:11.5px;color:var(--dim2)}
+.rp-s{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums}
+
+/* ================= 检查过程（分阶段） ================= */
+.prog{min-width:252px;max-width:330px}
+.prog-h{font-size:13.2px;font-weight:600;margin-bottom:3px}
+.prog-sub{font-size:11.6px;color:var(--dim2);margin-bottom:15px}
+.prog-steps{list-style:none;margin:0;padding:0;display:grid;gap:13px}
+.prog-steps li{display:flex;gap:11px;align-items:flex-start;opacity:.42;transition:opacity .22s}
+.prog-steps li.on,.prog-steps li.done{opacity:1}
+.pd{
+  width:17px;height:17px;flex:none;margin-top:2px;border-radius:50%;
+  border:1.5px solid var(--line2);position:relative;transition:border-color .2s,background .2s;
+}
+.prog-steps li.on .pd{border-color:var(--accent);animation:pdPulse 1.3s ease-in-out infinite}
+.prog-steps li.done .pd{border-color:var(--green);background:rgba(79,199,155,.14)}
+.prog-steps li.done .pd::after{
+  content:"✓";position:absolute;inset:0;display:grid;place-items:center;
+  font-size:9px;line-height:1;color:var(--green);
+}
+@keyframes pdPulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(226,180,75,.20)}
+  50%{box-shadow:0 0 0 5px rgba(226,180,75,.10)}
+}
+.prog-steps b{display:block;font-size:12.6px;font-weight:600}
+.prog-steps em{display:block;font-style:normal;font-size:11.4px;color:var(--dim2);line-height:1.6;margin-top:1px}
+
+/* ================= 报告审阅抽屉 ================= */
+.rep{width:min(880px,95vw);max-width:95vw}
+.rep-body{flex:1;display:grid;grid-template-columns:294px 1fr;min-height:0}
+.rep-nav{overflow-y:auto;border-right:1px solid var(--line);padding:8px;background:var(--bg2)}
+.rep-nav .rg{
+  font-size:10.3px;letter-spacing:.1em;color:var(--dim2);text-transform:uppercase;
+  padding:11px 8px 6px;font-weight:650;
+}
+.rep-item{
+  display:flex;gap:9px;width:100%;text-align:left;border:1px solid transparent;
+  background:transparent;border-radius:9px;padding:9px 10px;cursor:pointer;
+  color:var(--dim);font-family:inherit;transition:.14s;
+}
+.rep-item:hover{background:var(--panel);color:var(--fg)}
+.rep-item.on{background:var(--panel2);border-color:var(--line2);color:var(--fg)}
+.rep-item i{width:6px;height:6px;flex:none;margin-top:7px;border-radius:50%;background:var(--dim2)}
+.rep-item i.c1{background:var(--red)}
+.rep-item i.c2{background:var(--amber)}
+.rep-item i.ok{background:var(--green)}
+.rep-item span{font-size:12.4px;line-height:1.55;min-width:0}
+.rep-main{overflow-y:auto;padding:22px 24px 28px}
+.rep-main .rm-tag{
+  display:inline-flex;align-items:center;gap:6px;font-size:11px;border-radius:99px;
+  padding:4px 10px;border:1px solid var(--line2);color:var(--dim2);margin-bottom:12px;
+}
+.rep-main h3{margin:0 0 6px;font-size:16px;font-weight:650;letter-spacing:-.01em;line-height:1.45}
+.rep-main .rm-rid{font-size:11.5px;color:var(--dim2);margin-bottom:16px}
+.rm-block{border:1px solid var(--line);border-radius:11px;background:var(--panel);padding:13px 15px;margin-bottom:11px}
+.rm-block h5{margin:0 0 7px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim2);font-weight:650}
+.rm-block p{margin:0;font-size:13px;line-height:1.75;color:var(--fg)}
+.rm-block q{
+  display:block;font-size:12.6px;line-height:1.8;color:var(--code-fg);background:var(--code-bg);
+  border-left:2px solid var(--accent-line);border-radius:6px;padding:9px 11px;font-style:normal;
+  quotes:none;white-space:pre-wrap;word-break:break-word;
+}
+.rm-block .rm-empty{color:var(--dim2);font-size:12.4px}
+.rm-acts{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+.rm-acts button{
+  border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:8px;
+  padding:7px 12px;font-size:12px;font-family:inherit;cursor:pointer;transition:.14s;
+}
+.rm-acts button:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-bg)}
+
 /* ================= 响应式 ================= */
+@media(max-width:1200px){ .rep-body{grid-template-columns:246px 1fr} }
 @media(max-width:1040px){ :root{--content:100%} }
 @media(max-width:900px){
   .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-102%);
@@ -1449,26 +1599,75 @@ html[data-theme="light"] .login{
 }
 </style>
 </head>
-<body data-view="chat">
+<body data-view="home">
 
 <div class="login" id="login">
-  <div class="lcard">
-    <div class="logo">学</div>
-    <h2 id="lTitle">学生工作台</h2>
-    <p class="lsub" id="lSub">登录后查看自己的检查记录</p>
-    <div class="roles" id="roles">
-      <button class="on" data-role="student">我是学生</button>
-      <button data-role="teacher">我是老师</button>
+  <div class="lp">
+    <header class="lp-top">
+      <div class="lp-brand"><span class="logo">预</span><span>Precheck<b>Agent</b></span></div>
+      <span class="lp-pill">AI 学术作业预检 · 证据可追溯</span>
+    </header>
+
+    <div class="lp-hero">
+      <div>
+        <div class="lp-eyebrow">PRECHECK WORKSPACE</div>
+        <h1>提交之前，<br>先让 AI <em>检查一遍</em></h1>
+        <p class="lp-lead">
+          理解老师要求、分析文档内容、定位原文证据，生成可追溯的检查报告。
+          不是给你一句“建议完善”，而是告诉你缺在哪一句、该怎么补。
+        </p>
+        <ol class="lp-steps">
+          <li><span class="sn">1</span><div><b>上传提交包</b>
+            <em>支持 .zip 提交包，自动解包识别 PDF / DOCX / 源码 / 图片</em></div></li>
+          <li><span class="sn">2</span><div><b>要求解析</b>
+            <em>把老师的要求拆成可独立核对的条目，复合要求按要素拆分</em></div></li>
+          <li><span class="sn">3</span><div><b>证据定位</b>
+            <em>逐条在原文中定位支撑段落，超出原文的结论一律不算</em></div></li>
+          <li><span class="sn">4</span><div><b>质量报告</b>
+            <em>给出判定理由、原文引文与修改建议，可直接导出修复清单</em></div></li>
+        </ol>
+      </div>
+
+      <div class="lp-auth">
+        <div class="lcard">
+          <div class="logo">学</div>
+          <h2 id="lTitle">学生工作台</h2>
+          <p class="lsub" id="lSub">登录后查看自己的检查记录</p>
+          <div class="roles" id="roles">
+            <button class="on" data-role="student">我是学生</button>
+            <button data-role="teacher">我是老师</button>
+          </div>
+          <div class="ltabs">
+            <button class="on" data-mode="login">登录</button>
+            <button data-mode="reg">注册</button>
+          </div>
+          <input id="lu" placeholder="用户名" autocomplete="username">
+          <input id="lp" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">
+          <div class="lerr" id="lerr"></div>
+          <button class="lbtn" id="lgo">登录</button>
+          <div class="lhint">首次使用请先注册。账号只保存在本机服务，不上传第三方。</div>
+        </div>
+        <div class="lp-trust">登录后进入工作台 · 未登录不能查看任何检查记录</div>
+      </div>
     </div>
-    <div class="ltabs">
-      <button class="on" data-mode="login">登录</button>
-      <button data-mode="reg">注册</button>
-    </div>
-    <input id="lu" placeholder="用户名" autocomplete="username">
-    <input id="lp" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">
-    <div class="lerr" id="lerr"></div>
-    <button class="lbtn" id="lgo">登录</button>
-    <div class="lhint">首次使用请先注册。账号只保存在本机，不上传。</div>
+
+    <section class="lp-feats">
+      <div class="lp-feat">
+        <div class="fi"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18.5" cy="16.5" r="3"/><path d="m20.8 18.8 1.7 1.7"/></svg></div>
+        <h4>证据可追溯</h4>
+        <p>每条结论都附原文引文与字符位置，能直接跳回报告核对，不是模型自说自话。</p>
+      </div>
+      <div class="lp-feat">
+        <div class="fi"><svg viewBox="0 0 24 24"><path d="M12 3 4.5 6v6c0 4.3 3.1 7.7 7.5 9 4.4-1.3 7.5-4.7 7.5-9V6Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <h4>规则 + 模型双通道</h4>
+        <p>格式、命名、数量这类能用程序判的走确定性规则；语义内容才交给模型，两边结论对不上会标出来复核。</p>
+      </div>
+      <div class="lp-feat">
+        <div class="fi"><svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="m7 15 4-5 3 3 5-7"/></svg></div>
+        <h4>复检只比变化</h4>
+        <p>改完再传同一份包，只告诉你哪些修好了、哪些新出现、哪些还要改，不用重新读一遍全部问题。</p>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -1491,30 +1690,41 @@ html[data-theme="light"] .login{
 <div class="shell">
   <aside class="side" id="side">
     <div class="rail">
-      <div class="logo">学</div>
+      <div class="logo">预</div>
       <nav class="nav" id="nav">
-        <button class="nv on" data-view="chat" title="对话">
+        <button class="nv on" data-view="home" title="工作台">
+          <svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+          <span>工作台</span>
+        </button>
+        <div class="nsep"></div>
+        <button class="nv" data-view="chat" title="检查历史">
           <svg viewBox="0 0 24 24"><path d="M20.5 11.8a8.2 8.2 0 0 1-8.3 8.2 8.7 8.7 0 0 1-3.7-.8L4 20.5l1.3-4.4a8.2 8.2 0 0 1-.8-3.6 8.2 8.2 0 0 1 8.2-8.2 8.2 8.2 0 0 1 7.8 7.5Z"/></svg>
-          <span>对话</span>
+          <span>检查历史</span>
         </button>
-        <button class="nv" data-view="notes" title="资料总结">
+        <button class="nv" data-view="reports" title="我的报告">
           <svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
-          <span>资料</span>
+          <span>我的报告</span>
         </button>
-        <button class="nv" data-view="schedule" title="课表">
+        <div class="nsep"></div>
+        <button class="nv" data-view="notes" title="资料库">
+          <svg viewBox="0 0 24 24"><path d="M4.5 5.5A2 2 0 0 1 6.5 4H19v16H6.5a2 2 0 0 0-2 2Z"/><path d="M4.5 18V5.5"/><path d="M8 9h7"/></svg>
+          <span>资料库</span>
+        </button>
+        <button class="nv" data-view="schedule" title="课程表">
           <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>
-          <span>课表</span>
+          <span>课程表</span>
         </button>
-        <button class="nv" data-view="mistakes" title="错题本">
+        <button class="nv" data-view="mistakes" title="错题复盘">
           <svg viewBox="0 0 24 24"><path d="M10.4 4.1 3 17a2 2 0 0 0 1.7 3h14.6a2 2 0 0 0 1.7-3L13.6 4.1a2 2 0 0 0-3.2 0Z"/><path d="M12 9v4"/><path d="M12 16.4h.01"/></svg>
-          <span>错题</span>
+          <span>错题复盘</span>
         </button>
       </nav>
       <div class="rail-foot">
-        <button class="tbtn" id="themeBtn" title="切换深色 / 浅色"></button>
+        <button class="tbtn" id="llmBtn" title="模型设置（API Key）">⚙</button>
         <button class="tbtn" id="focusBtn" title="专注模式（只处理学习相关）">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></svg>
         </button>
+        <button class="tbtn" id="themeBtn" title="切换深色 / 浅色"></button>
       </div>
     </div>
     <div class="sl">
@@ -1542,12 +1752,59 @@ html[data-theme="light"] .login{
         <svg viewBox="0 0 24 24"><path d="M18 15.5V10a6 6 0 1 0-12 0v5.5L4.5 18h15Z"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>
         <i class="dot" id="taskDot"></i>
       </button>
-      <button class="tbtn" id="llmBtn" title="模型设置（API Key）">⚙</button>
       <span class="who"><span id="whoami"></span>
         <button class="logout" id="logout">退出</button></span>
     </div>
 
-    <section class="view on" id="view-chat">
+    <!-- 工作台 -->
+    <section class="view on" id="view-home">
+      <div class="vhead">
+        <div class="vhead-row">
+          <div>
+            <h2>工作台</h2>
+            <p>提交之前，先让 AI 帮你检查一遍</p>
+          </div>
+          <span class="vbadge" id="homeWho">学生账户</span>
+        </div>
+      </div>
+      <div class="vbody">
+        <div class="newcheck" id="newCheck">
+          <div class="nc-ico">↑</div>
+          <h3>新建检查</h3>
+          <p>把提交包拖到这里，或点下面的按钮选择文件</p>
+          <div class="nc-acts">
+            <button class="lb" id="homePick" style="background:var(--accent);color:#0A0B0E;border:0;font-weight:650;padding:10px 18px">选择文件并开始检查</button>
+            <label class="nc-deep"><input type="checkbox" id="homeDeep"> 深入检查（AI 读正文，约 7 秒）</label>
+          </div>
+          <div class="nc-hint">支持 .zip 提交包（内含 PDF / DOCX / 源码 / 图片）</div>
+        </div>
+
+        <div class="sect-head">
+          <h3>最近检查</h3>
+          <button class="lb" id="homeAll">查看全部</button>
+        </div>
+        <div class="rp-list" id="homeRecent"></div>
+
+        <div class="flowline">
+          <b>要求解析</b><span class="ar">→</span><b>证据定位</b><span class="ar">→</span>
+          <b>要素判定</b><span class="ar">→</span><b>质量报告</b>
+          <span>· 每条结论都能回到原文</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 我的报告 -->
+    <section class="view" id="view-reports">
+      <div class="vhead">
+        <h2>我的报告</h2>
+        <p>每次检查都会生成一份可追溯的报告，随时回来核对或重新下载</p>
+      </div>
+      <div class="vbody">
+        <div class="rp-list" id="reportList"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-chat">
       <main class="chat" id="chat">
         <div class="inner" id="inner"></div>
       </main>
@@ -1571,7 +1828,7 @@ html[data-theme="light"] .login{
     <!-- 资料总结 -->
     <section class="view" id="view-notes">
       <div class="vhead">
-        <h2>资料总结</h2>
+        <h2>资料库</h2>
         <p>传课件、通知、讲义，自动提炼重点和待办，可导出 Markdown</p>
       </div>
       <div class="vbody">
@@ -1593,7 +1850,7 @@ html[data-theme="light"] .login{
     <!-- 课表 -->
     <section class="view" id="view-schedule">
       <div class="vhead">
-        <h2>课表</h2>
+        <h2>课程表</h2>
         <p>录入或截图导入课程，点「改」可以修正识别不准的名称 / 星期 / 时间 / 地点</p>
       </div>
       <div class="vbody">
@@ -1626,7 +1883,7 @@ html[data-theme="light"] .login{
     <!-- 错题本 -->
     <section class="view" id="view-mistakes">
       <div class="vhead">
-        <h2>错题本</h2>
+        <h2>错题复盘</h2>
         <p>每次检查没过的地方自动收进来，可以生成复盘清单或导出复习</p>
       </div>
       <div class="vbody">
@@ -1694,6 +1951,22 @@ html[data-theme="light"] .login{
     <div class="dstats" id="noteStats"></div>
     <div class="msgs" id="noteMsgs"></div>
     <div class="dhint">每次检查出的「未通过」会自动进这里，方便复盘。点 × 可单条删除。</div>
+  </aside>
+
+  <!-- 报告审阅：左列逐条导航，右列判定理由 / 原文证据 / 修改建议 -->
+  <aside class="drawer rep" id="repDrawer">
+    <div class="dhead">
+      <div class="dava">报</div>
+      <div>
+        <div class="nm">检查报告</div>
+        <div class="st" id="repState">逐条核对</div>
+      </div>
+      <button class="dclose" id="repClose" title="收起">×</button>
+    </div>
+    <div class="rep-body">
+      <div class="rep-nav" id="repNav"></div>
+      <div class="rep-main" id="repMain"></div>
+    </div>
   </aside>
 </div>
 
@@ -1925,7 +2198,7 @@ function renderSide(){
 }
 
 function updateHead(){
-  $('title').textContent = '学生工作台';
+  $('title').textContent = (typeof VIEW_TITLE !== 'undefined' && VIEW_TITLE[VIEW]) || '学生工作台';
   const link = $('reportLink');
   if (cur && cur.report){
     link.href = cur.report;
@@ -1952,21 +2225,22 @@ function addEmpty(){
 async function doCheck(file){
   const e = $('empty');
   if (e) e.remove();
+  if (VIEW !== 'chat') showView('chat');
 
   me('<div class="bubble">📦 ' + esc(file.name) + '</div>');
-  const pending = temp('<div class="bubble"><span class="dots"><i></i><i></i><i></i></span> 正在检查…</div>');
+  const prog = progressCard();
 
   const fd = new FormData();
   fd.append('file', file);
   fd.append('route', 'fast');
-  fd.append('deep', $('deep').checked ? 'true' : 'false');
+  fd.append('deep', ($('deep').checked || $('homeDeep').checked) ? 'true' : 'false');
   if (cur && cur.sid) fd.append('thread_id', cur.sid);
 
   try{
     const r = await api('/api/check', { method:'POST', body: fd });
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || ('HTTP ' + r.status));
-    pending.remove();
+    prog.finish('检查完成 · ' + j.stats.total + ' 条规则，未通过 ' + j.stats.violated + ' 条');
 
     const tid = j.thread_id || j.session_id;
     let c = convs.find(x => x.sid === tid);
@@ -1986,10 +2260,10 @@ async function doCheck(file){
     renderSide(); updateHead();
     renderResult(j);
     recordNotebook(j, file.name);
+    renderHome(); renderReports();
     setTimeout(() => ask('先改哪个？', true), 350);
   }catch(err){
-    pending.remove();
-    say('<div class="bubble">检查没能完成：' + esc(err.message) + '</div>');
+    prog.fail('检查没能完成：' + err.message);
   }
 }
 
@@ -2050,9 +2324,12 @@ function buildResult(j){
   if (bad.length){
     html += '<div class="racts">' +
       '<button class="ract go" data-rem="' + esc(j.zip || '') + '">⏰ 今晚 22:00 提醒我改完再传</button>' +
+      '<button class="ract" data-rep="' + esc(key) + '">📋 打开完整报告</button>' +
       '<button class="ract" data-exp="' + esc(key) + '">⬇ 导出修复清单</button></div>';
   } else {
-    html += '<div class="racts"><button class="ract" data-exp="' + esc(key) + '">⬇ 导出检查结果</button></div>';
+    html += '<div class="racts">' +
+      '<button class="ract" data-rep="' + esc(key) + '">📋 打开完整报告</button>' +
+      '<button class="ract" data-exp="' + esc(key) + '">⬇ 导出检查结果</button></div>';
   }
   html += chipRow(['先改哪个？','有哪些规则？','我能交了吗？']);
 
@@ -2160,6 +2437,8 @@ async function ask(q, silent){
 inner.addEventListener('click', e => {
   const rem = e.target.closest('[data-rem]');
   if (rem){ addReminderFor(rem.dataset.rem); return; }
+  const rep = e.target.closest('[data-rep]');
+  if (rep){ openRepDrawer(RESULT_CACHE[rep.dataset.rep]); return; }
   const exp = e.target.closest('[data-exp]');
   if (exp){ exportChecklist(RESULT_CACHE[exp.dataset.exp]); return; }
   const chip = e.target.closest('.chip');
@@ -2218,6 +2497,66 @@ $('file').addEventListener('change', e => {
   e.target.value = '';
 });
 
+/* ---------- 工作台 / 报告页 交互 ---------- */
+$('homePick').addEventListener('click', () => $('file').click());
+$('homeDeep').addEventListener('change', () => { $('deep').checked = $('homeDeep').checked; });
+$('deep').addEventListener('change', () => { $('homeDeep').checked = $('deep').checked; });
+$('homeAll').addEventListener('click', () => showView('reports'));
+
+const newCheck = $('newCheck');
+['dragenter', 'dragover'].forEach(t => newCheck.addEventListener(t, e => {
+  e.preventDefault(); newCheck.classList.add('hot');
+}));
+['dragleave', 'drop'].forEach(t => newCheck.addEventListener(t, e => {
+  e.preventDefault(); newCheck.classList.remove('hot');
+}));
+newCheck.addEventListener('drop', e => {
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!f) return;
+  if (!/\.zip$/i.test(f.name)){ toast('只接受 .zip 提交包'); return; }
+  doCheck(f);
+});
+
+$('homeRecent').addEventListener('click', e => {
+  const b = e.target.closest('[data-home]');
+  if (!b) return;
+  showView('chat');
+  openConv(b.dataset.home);
+});
+
+$('reportList').addEventListener('click', e => {
+  const o = e.target.closest('[data-openrep]');
+  if (o){
+    if (!o.dataset.openrep){ toast('这份记录还没有生成报告'); return; }
+    openReport(o.dataset.openrep);
+    return;
+  }
+  const c = e.target.closest('[data-openconv]');
+  if (c){ showView('chat'); openConv(c.dataset.openconv); }
+});
+
+$('repNav').addEventListener('click', e => {
+  const b = e.target.closest('[data-rid]');
+  if (b) showRepItem(b.dataset.rid);
+});
+$('repClose').addEventListener('click', () => $('repDrawer').classList.remove('on'));
+$('repMain').addEventListener('click', e => {
+  const cp = e.target.closest('[data-copy]');
+  if (cp){
+    navigator.clipboard.writeText(cp.dataset.copy || '').then(() => {
+      cp.textContent = '已复制';
+      setTimeout(() => { cp.textContent = '复制原文证据'; }, 1400);
+    });
+    return;
+  }
+  const q = e.target.closest('[data-ask]');
+  if (q){
+    $('repDrawer').classList.remove('on');
+    showView('chat');
+    ask(q.dataset.ask);
+  }
+});
+
 $('send').addEventListener('click', () => {
   const v = $('msg').value.trim();
   if (!v) return;
@@ -2273,19 +2612,10 @@ document.querySelectorAll('.ltabs button').forEach(b => {
   });
 });
 
-const DEMO_USER = 'potato', DEMO_PASS = '123456';
-
-/* 方便自己测效果：登录页默认填好演示账号，删掉这两行即可恢复空白 */
-function demoFill(){
-  if (LMODE !== 'login') return;
-  if (!$('lu').value) $('lu').value = DEMO_USER;
-  if (!$('lp').value) $('lp').value = DEMO_PASS;
-}
-
+/* 登录页不预填任何账号密码：公网首页出现演示凭据既是安全风险，也影响产品观感 */
 function showLogin(msg){
   $('login').classList.add('on');
   $('lerr').textContent = msg || '';
-  demoFill();
   setTimeout(() => $('lu').focus(), 60);
 }
 function hideLogin(){ $('login').classList.remove('on'); }
@@ -2305,7 +2635,6 @@ function doLogout(msg){
   $('login').classList.add('on');
   $('lerr').textContent = msg || '';
   $('lp').value = '';
-  demoFill();
 }
 
 async function submitAuth(){
@@ -2736,20 +3065,173 @@ $('msgs').addEventListener('click', e => {
 
 setInterval(() => { fireDue(); renderTasks(); }, 20000);
 
+/* ---------- 工作台 ---------- */
+function statusOf(c){
+  if ((c.crit || 0) > 0) return {t:'不建议提交', c:'var(--red)'};
+  if ((c.warn || 0) > 0) return {t:'可以提交，会扣分', c:'var(--amber)'};
+  return {t:'可以提交', c:'var(--green)'};
+}
+
+function renderHome(){
+  if ($('homeWho')) $('homeWho').textContent = (ME || '学生') + ' · 学生账户';
+  const box = $('homeRecent');
+  if (!box) return;
+  if (!convs.length){
+    box.innerHTML = '<div class="empty2">还没有检查记录。<br>把 .zip 提交包拖进上面的区域，第一次检查大约 7 秒。</div>';
+    return;
+  }
+  box.innerHTML = convs.slice(0, 5).map(c => {
+    const s = statusOf(c);
+    return '<button class="rp" data-home="' + esc(c.sid) + '">' +
+      '<span class="rp-t"><b>' + esc(c.zip || '提交包') + '</b>' +
+      '<span>' + fmtDT(c.ts) + ' · 必须改 ' + (c.crit || 0) + ' · 需要改 ' + (c.warn || 0) + '</span></span>' +
+      '<span class="rp-s" style="color:' + s.c + '">' + s.t + '</span></button>';
+  }).join('');
+}
+
+function renderReports(){
+  const box = $('reportList');
+  if (!box) return;
+  if (!convs.length){
+    box.innerHTML = '<div class="empty2">还没有报告。<br>先在工作台做一次检查，报告会自动收进这里。</div>';
+    return;
+  }
+  box.innerHTML = convs.map(c => {
+    const s = statusOf(c);
+    return '<div class="rp">' +
+      '<span class="rp-t"><b>' + esc(c.zip || '提交包') + '</b>' +
+      '<span>' + fmtDT(c.ts) + ' · 已检查 ' + (c.checks || 1) + ' 次</span></span>' +
+      '<span class="rp-s" style="color:' + s.c + '">' + s.t + '</span>' +
+      '<button class="lb" data-openrep="' + esc(c.report || '') + '">打开报告</button>' +
+      '<button class="lb" data-openconv="' + esc(c.sid) + '">看详情</button>' +
+      '</div>';
+  }).join('');
+}
+
+/* ---------- 检查过程：分阶段展示 Agent 在做什么 ---------- */
+const PROG_STEPS = [
+  ['文档解析', '解包提交包，抽取正文与文件名'],
+  ['要求拆分', '把老师的要求拆成可核对条目'],
+  ['证据定位', '在原文中查找支撑段落'],
+  ['综合判定', '汇总规则与模型结论']
+];
+
+function progressCard(){
+  const items = PROG_STEPS.map((pair, i) =>
+    '<li' + (i === 0 ? ' class="on"' : '') + '><span class="pd"></span>' +
+    '<span><b>' + pair[0] + '</b><em>' + pair[1] + '</em></span></li>').join('');
+  const row = temp('<div class="bubble">' +
+    '<div class="prog"><div class="prog-h">正在检查你的提交包</div>' +
+    '<div class="prog-sub" id="progSub">已用时 0 秒</div>' +
+    '<ul class="prog-steps" id="progSteps">' + items + '</ul></div></div>');
+
+  const steps = row.querySelectorAll('#progSteps li');
+  const sub = row.querySelector('#progSub');
+  const started = Date.now();
+  let index = 0;
+  // 后端一次请求里没有逐阶段事件，这里只做「进行到哪一步」的过程提示，
+  // 不编造页数、条目数这类具体数字；真实数字在检查完成后回填。
+  const timer = setInterval(() => {
+    const sec = Math.round((Date.now() - started) / 1000);
+    if (sub) sub.textContent = '已用时 ' + sec + ' 秒';
+    if (index < steps.length - 1 && sec >= [0, 1, 3, 6][index + 1]){
+      steps[index].className = 'done';
+      index += 1;
+      steps[index].className = 'on';
+    }
+  }, 400);
+
+  return {
+    row: row,
+    finish: function(label){
+      clearInterval(timer);
+      steps.forEach(s => { s.className = 'done'; });
+      if (sub) sub.textContent = label || '检查完成';
+    },
+    fail: function(msg){
+      clearInterval(timer);
+      if (sub) sub.textContent = msg || '检查失败';
+    }
+  };
+}
+
+/* ---------- 报告审阅抽屉 ---------- */
+let REP = null;
+
+function openRepDrawer(j){
+  if (!j || !j.findings) return;
+  REP = j;
+  const stats = j.stats || {total: j.findings.length};
+  $('repState').textContent = (j.zip || '提交包') + ' · ' + stats.total + ' 条规则';
+  const bad = j.findings.filter(f => f.violated);
+  const good = j.findings.filter(f => !f.violated);
+  let html = '';
+  if (bad.length){
+    html += '<div class="rg">需要改 · ' + bad.length + '</div>' + bad.map(f => {
+      const cls = f.severity === 'critical' ? 'c1' : 'c2';
+      return '<button class="rep-item" data-rid="' + esc(f.rule_id) + '">' +
+        '<i class="' + cls + '"></i><span>' + esc(f.rule_id) + ' ' +
+        esc(f.plain || f.desc || '') + '</span></button>';
+    }).join('');
+  }
+  if (good.length){
+    html += '<div class="rg">已通过 · ' + good.length + '</div>' + good.map(f =>
+      '<button class="rep-item" data-rid="' + esc(f.rule_id) + '"><i class="ok"></i><span>' +
+      esc(f.rule_id) + ' ' + esc(f.plain || f.desc || '') + '</span></button>').join('');
+  }
+  $('repNav').innerHTML = html || '<div class="empty2">这份报告没有条目</div>';
+  const first = bad[0] || good[0];
+  if (first) showRepItem(first.rule_id);
+  else $('repMain').innerHTML = '<div class="empty2">没有可显示的条目</div>';
+  $('repDrawer').classList.add('on');
+}
+
+function showRepItem(rid){
+  if (!REP) return;
+  const f = (REP.findings || []).find(x => x.rule_id === rid);
+  document.querySelectorAll('#repNav .rep-item')
+    .forEach(b => b.classList.toggle('on', b.dataset.rid === rid));
+  if (!f) return;
+  const sev = SEV[f.severity] || SEV.suggestion;
+  const ok = !f.violated;
+  const title = f.plain || f.desc || f.rule_id;
+  $('repMain').innerHTML =
+    '<div class="rm-tag">' + (ok ? '已通过' : sev.label) + '</div>' +
+    '<h3>' + esc(title) + '</h3>' +
+    '<div class="rm-rid">' + esc(f.rule_id) + (f.title ? ' · ' + esc(f.title) : '') + '</div>' +
+    '<div class="rm-block"><h5>问题在哪（原文证据）</h5>' +
+      (f.evidence ? '<q>' + esc(f.evidence) + '</q>'
+                  : '<p class="rm-empty">这条没有定位到具体原文' + (ok ? '，判定为通过。' : '，按缺失处理。') + '</p>') +
+    '</div>' +
+    '<div class="rm-block"><h5>怎么改</h5><p>' +
+      (f.fix ? esc(f.fix) : '按这条要求补齐对应内容。') + '</p></div>' +
+    '<div class="rm-acts">' +
+      (f.evidence ? '<button data-copy="' + esc(f.evidence) + '">复制原文证据</button>' : '') +
+      '<button data-ask="' + esc(title) + ' 这条我该怎么改？">问问怎么改</button>' +
+    '</div>';
+}
+
 /* ---------- 平台视图切换 ---------- */
-const VIEW_TITLE = {chat:'新对话', notes:'资料总结', schedule:'课表', mistakes:'错题本'};
-let VIEW = 'chat';
+const VIEW_TITLE = {
+  home:'工作台', chat:'检查历史', reports:'我的报告',
+  notes:'资料库', schedule:'课程表', mistakes:'错题复盘'
+};
+let VIEW = 'home';
 
 function showView(v){
   VIEW = v;
   document.body.dataset.view = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'view-' + v));
   document.querySelectorAll('#nav .nv').forEach(b => b.classList.toggle('on', b.dataset.view === v));
-  if (v === 'chat') updateHead();
-  else {
-    $('title').textContent = '学生工作台';
+  if (v === 'chat'){
+    if (!inner.children.length) addEmpty();
+    updateHead();
+  } else {
+    $('title').textContent = VIEW_TITLE[v] || '学生工作台';
     $('reportLink').classList.remove('on');
   }
+  if (v === 'home') renderHome();
+  if (v === 'reports') renderReports();
   if (v === 'notes') loadMaterials();
   if (v === 'schedule') renderSchedule();
   if (v === 'mistakes') renderMistakes();
@@ -3274,13 +3756,15 @@ async function boot(){
     return;
   }
   renderSide();
-  if (convs.length){
-    await openConv(convs[0].sid);
-  } else {
-    newChat();
-  }
+  renderHome();
+  showView('home');
 }
 
+// 未登录访客一律按学生展示：老师端要主动切换，避免上次登录的角色残留到落地页
+if (!TOKEN){
+  ROLE = 'student';
+  localStorage.removeItem('pk_role');
+}
 applyRole();
 
 if (!TOKEN){
