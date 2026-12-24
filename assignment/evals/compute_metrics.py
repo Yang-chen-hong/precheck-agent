@@ -94,15 +94,22 @@ def match_gold(predicted: list[dict], gold: list[dict]) -> dict[str, dict]:
 
 
 def _similarity(gold_item: dict, pred: dict) -> float:
-    """gold 与预测的相似度：先看关键词包含，再用 Dice 兜底。"""
+    """gold 与预测的相似度：先看关键词是否命中条目要点，再用 Dice 兜底。
+
+    Dice 只拿 desc（条目要点）比，不把 source_quote 拼进来：
+    复合要求拆成要素后，同一句原文会挂在多条要素上，拼进去会稀释词重叠度，
+    让本该匹配上的要素掉到门槛以下（工具缺陷，不是模型退步）。
+    source_quote 只作为弱信号兜底，权重 0.85，不会压过 desc 的命中。
+    """
     key = normalize(gold_item.get("key", ""))
-    text = normalize(pred.get("desc", "")) + normalize(pred.get("source_quote", ""))
+    desc = normalize(pred.get("desc", ""))
+    quote = normalize(pred.get("source_quote", ""))
 
     tokens = [normalize(t) for t in re.split(r"[、,，/]", gold_item.get("key", "")) if len(t) >= 2]
-    if any(token and (token in text or text and text in token) for token in tokens):
+    if any(token and desc and token in desc for token in tokens):
         return 1.0
 
-    return _dice(text, key)
+    return max(_dice(desc, key), 0.85 * _dice(quote, key))
 
 
 def _bigrams(text: str) -> set[str]:

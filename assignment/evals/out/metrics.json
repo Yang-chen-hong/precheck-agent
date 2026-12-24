@@ -3,10 +3,10 @@
     {
       "run": "run_baseline",
       "cases": 12,
-      "recall": 0.7931034482758621,
+      "recall": 0.8017241379310345,
       "miss_mandatory": 0.06086956521739131,
-      "agreement": 0.5978260869565217,
-      "kappa": 0.36516225289071247,
+      "agreement": 0.6021505376344086,
+      "kappa": 0.37436363636363634,
       "hallucination": 0.0,
       "quotes": 0,
       "gold_total": 116
@@ -14,34 +14,45 @@
     {
       "run": "run_baseline_evidence",
       "cases": 12,
-      "recall": 0.7931034482758621,
+      "recall": 0.8017241379310345,
       "miss_mandatory": 0.06086956521739131,
-      "agreement": 0.6304347826086957,
-      "kappa": 0.40214067278287463,
+      "agreement": 0.6344086021505376,
+      "kappa": 0.4113924050632911,
       "hallucination": 0.0,
       "quotes": 50,
       "gold_total": 116
     },
     {
-      "run": "run_pipeline",
+      "run": "run_noverify",
       "cases": 12,
-      "recall": 0.8103448275862069,
+      "recall": 0.896551724137931,
       "miss_mandatory": 0.05217391304347826,
-      "agreement": 0.8191489361702128,
-      "kappa": 0.6948051948051948,
+      "agreement": 0.8076923076923077,
+      "kappa": 0.6619535186088087,
+      "hallucination": 0.0,
+      "quotes": 154,
+      "gold_total": 116
+    },
+    {
+      "run": "run_pipeline_v1",
+      "cases": 12,
+      "recall": 0.8879310344827587,
+      "miss_mandatory": 0.043478260869565216,
+      "agreement": 0.8349514563106796,
+      "kappa": 0.7031197015937606,
       "hallucination": 0.0,
       "quotes": 159,
       "gold_total": 116
     },
     {
-      "run": "run_noverify",
+      "run": "run_pipeline",
       "cases": 12,
-      "recall": 0.8017241379310345,
-      "miss_mandatory": 0.06086956521739131,
-      "agreement": 0.7419354838709677,
-      "kappa": 0.5831932773109243,
+      "recall": 0.9137931034482759,
+      "miss_mandatory": 0.043478260869565216,
+      "agreement": 0.8018867924528302,
+      "kappa": 0.6367493472584858,
       "hallucination": 0.0,
-      "quotes": 154,
+      "quotes": 182,
       "gold_total": 116
     }
   ],
@@ -346,8 +357,8 @@
       },
       {
         "case_id": "real-12-journalism",
-        "recall": 0.8571428571428571,
-        "agreement": 0.6666666666666666,
+        "recall": 1.0,
+        "agreement": 0.7142857142857143,
         "hallucination": 0.0,
         "mismatches": [
           {
@@ -647,8 +658,8 @@
       },
       {
         "case_id": "real-12-journalism",
-        "recall": 0.8571428571428571,
-        "agreement": 0.6666666666666666,
+        "recall": 1.0,
+        "agreement": 0.7142857142857143,
         "hallucination": 0.0,
         "mismatches": [
           {
@@ -657,204 +668,6 @@
             "pred": "达标",
             "desc": "采访对象不少于3人含利益相关方与专家"
           },
-          {
-            "item_id": "R5",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "直接引语不少于5处并标注身份"
-          }
-        ]
-      }
-    ],
-    "run_pipeline": [
-      {
-        "case_id": "real-01-cs-db",
-        "recall": 0.8888888888888888,
-        "agreement": 0.75,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R4",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "需求分析含功能与非功能需求"
-          },
-          {
-            "item_id": "R5",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "数据库设计给出E-R图与表结构"
-          }
-        ]
-      },
-      {
-        "case_id": "real-02-law-case",
-        "recall": 0.5555555555555556,
-        "agreement": 1.0,
-        "hallucination": 0.0,
-        "mismatches": []
-      },
-      {
-        "case_id": "real-03-cn-literature",
-        "recall": 0.875,
-        "agreement": 0.7142857142857143,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R3c",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "文本细读至少引用3处原文并分析"
-          },
-          {
-            "item_id": "R5",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "参考文献至少3项含1篇学术论文"
-          }
-        ]
-      },
-      {
-        "case_id": "real-04-math-modeling",
-        "recall": 0.7272727272727273,
-        "agreement": 0.75,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R6",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "结果有数值并做灵敏度分析"
-          },
-          {
-            "item_id": "R7",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "参考文献至少4篇含1篇外文"
-          }
-        ]
-      },
-      {
-        "case_id": "real-05-en-translation",
-        "recall": 0.75,
-        "agreement": 0.6666666666666666,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R3a",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "源文本简介100字以内"
-          },
-          {
-            "item_id": "R6",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "参考文献至少2项含翻译理论著作"
-          }
-        ]
-      },
-      {
-        "case_id": "real-06-physics-lab",
-        "recall": 0.6363636363636364,
-        "agreement": 0.8571428571428571,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R5",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "结论与理论值比较给出相对误差"
-          }
-        ]
-      },
-      {
-        "case_id": "real-07-chem-lab",
-        "recall": 0.9090909090909091,
-        "agreement": 0.7,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R3f",
-            "gold": "部分达标",
-            "pred": "达标",
-            "desc": "结果讨论"
-          },
-          {
-            "item_id": "R4",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "至少3次平行并计算相对平均偏差"
-          },
-          {
-            "item_id": "R6",
-            "gold": "部分达标",
-            "pred": "达标",
-            "desc": "反应方程式配平"
-          }
-        ]
-      },
-      {
-        "case_id": "real-08-econ-survey",
-        "recall": 0.9090909090909091,
-        "agreement": 0.8,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R4",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "报告样本量与有效回收率并使用统计方法"
-          },
-          {
-            "item_id": "R6",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "参考文献不少于5篇作者年份格式"
-          }
-        ]
-      },
-      {
-        "case_id": "real-09-mech-design",
-        "recall": 0.8333333333333334,
-        "agreement": 1.0,
-        "hallucination": 0.0,
-        "mismatches": []
-      },
-      {
-        "case_id": "real-10-med-case",
-        "recall": 0.8333333333333334,
-        "agreement": 0.8,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R3",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "采用SOAP格式"
-          }
-        ]
-      },
-      {
-        "case_id": "real-11-education-lesson",
-        "recall": 0.9230769230769231,
-        "agreement": 0.9166666666666666,
-        "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R2c",
-            "gold": "缺失",
-            "pred": "达标",
-            "desc": "学情分析"
-          }
-        ]
-      },
-      {
-        "case_id": "real-12-journalism",
-        "recall": 0.8571428571428571,
-        "agreement": 0.8333333333333334,
-        "hallucination": 0.0,
-        "mismatches": [
           {
             "item_id": "R5",
             "gold": "缺失",
@@ -888,8 +701,8 @@
       },
       {
         "case_id": "real-03-cn-literature",
-        "recall": 0.75,
-        "agreement": 0.5,
+        "recall": 0.875,
+        "agreement": 0.7142857142857143,
         "hallucination": 0.0,
         "mismatches": [
           {
@@ -903,27 +716,15 @@
             "gold": "达标",
             "pred": "部分达标",
             "desc": "文本细读至少引用3处原文并分析"
-          },
-          {
-            "item_id": "R5",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "参考文献至少3项含1篇学术论文"
           }
         ]
       },
       {
         "case_id": "real-04-math-modeling",
-        "recall": 0.7272727272727273,
-        "agreement": 0.75,
+        "recall": 0.9090909090909091,
+        "agreement": 0.9,
         "hallucination": 0.0,
         "mismatches": [
-          {
-            "item_id": "R6",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "结果有数值并做灵敏度分析"
-          },
           {
             "item_id": "R7",
             "gold": "缺失",
@@ -934,8 +735,218 @@
       },
       {
         "case_id": "real-05-en-translation",
-        "recall": 0.75,
-        "agreement": 0.5,
+        "recall": 0.875,
+        "agreement": 0.42857142857142855,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3a",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "源文本简介100字以内"
+          },
+          {
+            "item_id": "R3b",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "译文不少于600字"
+          },
+          {
+            "item_id": "R3c",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "译例分析至少5例含原文译文分析"
+          },
+          {
+            "item_id": "R6",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "参考文献至少2项含翻译理论著作"
+          }
+        ]
+      },
+      {
+        "case_id": "real-06-physics-lab",
+        "recall": 0.9090909090909091,
+        "agreement": 0.9,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R2e",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "数据处理含不确定度"
+          }
+        ]
+      },
+      {
+        "case_id": "real-07-chem-lab",
+        "recall": 1.0,
+        "agreement": 0.6363636363636364,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3b",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "原理含反应方程式"
+          },
+          {
+            "item_id": "R3f",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "结果讨论"
+          },
+          {
+            "item_id": "R4",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "至少3次平行并计算相对平均偏差"
+          },
+          {
+            "item_id": "R6",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "反应方程式配平"
+          }
+        ]
+      },
+      {
+        "case_id": "real-08-econ-survey",
+        "recall": 1.0,
+        "agreement": 0.7272727272727273,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R4",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "报告样本量与有效回收率并使用统计方法"
+          },
+          {
+            "item_id": "R5",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "结论与研究问题对应"
+          },
+          {
+            "item_id": "R6",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "参考文献不少于5篇作者年份格式"
+          }
+        ]
+      },
+      {
+        "case_id": "real-09-mech-design",
+        "recall": 0.9166666666666666,
+        "agreement": 1.0,
+        "hallucination": 0.0,
+        "mismatches": []
+      },
+      {
+        "case_id": "real-10-med-case",
+        "recall": 0.8333333333333334,
+        "agreement": 0.6,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "采用SOAP格式"
+          },
+          {
+            "item_id": "R4",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "至少3个鉴别诊断并说明排除依据"
+          }
+        ]
+      },
+      {
+        "case_id": "real-11-education-lesson",
+        "recall": 0.9230769230769231,
+        "agreement": 0.9166666666666666,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R2a",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "课题与课时"
+          }
+        ]
+      },
+      {
+        "case_id": "real-12-journalism",
+        "recall": 1.0,
+        "agreement": 0.8571428571428571,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R5",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "直接引语不少于5处并标注身份"
+          }
+        ]
+      }
+    ],
+    "run_pipeline_v1": [
+      {
+        "case_id": "real-01-cs-db",
+        "recall": 0.8888888888888888,
+        "agreement": 0.875,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R5",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "数据库设计给出E-R图与表结构"
+          }
+        ]
+      },
+      {
+        "case_id": "real-02-law-case",
+        "recall": 0.5555555555555556,
+        "agreement": 1.0,
+        "hallucination": 0.0,
+        "mismatches": []
+      },
+      {
+        "case_id": "real-03-cn-literature",
+        "recall": 0.875,
+        "agreement": 0.8571428571428571,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3c",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "文本细读至少引用3处原文并分析"
+          }
+        ]
+      },
+      {
+        "case_id": "real-04-math-modeling",
+        "recall": 0.9090909090909091,
+        "agreement": 0.9,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R7",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "参考文献至少4篇含1篇外文"
+          }
+        ]
+      },
+      {
+        "case_id": "real-05-en-translation",
+        "recall": 0.875,
+        "agreement": 0.5714285714285714,
         "hallucination": 0.0,
         "mismatches": [
           {
@@ -960,24 +971,30 @@
       },
       {
         "case_id": "real-06-physics-lab",
-        "recall": 0.6363636363636364,
-        "agreement": 0.8571428571428571,
+        "recall": 0.9090909090909091,
+        "agreement": 0.9,
         "hallucination": 0.0,
         "mismatches": [
           {
-            "item_id": "R5",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "结论与理论值比较给出相对误差"
+            "item_id": "R2e",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "数据处理含不确定度"
           }
         ]
       },
       {
         "case_id": "real-07-chem-lab",
-        "recall": 0.9090909090909091,
-        "agreement": 0.7,
+        "recall": 1.0,
+        "agreement": 0.6363636363636364,
         "hallucination": 0.0,
         "mismatches": [
+          {
+            "item_id": "R3b",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "原理含反应方程式"
+          },
           {
             "item_id": "R3f",
             "gold": "部分达标",
@@ -1000,8 +1017,8 @@
       },
       {
         "case_id": "real-08-econ-survey",
-        "recall": 0.9090909090909091,
-        "agreement": 0.8,
+        "recall": 1.0,
+        "agreement": 0.7272727272727273,
         "hallucination": 0.0,
         "mismatches": [
           {
@@ -1009,6 +1026,12 @@
             "gold": "达标",
             "pred": "部分达标",
             "desc": "报告样本量与有效回收率并使用统计方法"
+          },
+          {
+            "item_id": "R5",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "结论与研究问题对应"
           },
           {
             "item_id": "R6",
@@ -1020,10 +1043,17 @@
       },
       {
         "case_id": "real-09-mech-design",
-        "recall": 0.8333333333333334,
-        "agreement": 1.0,
+        "recall": 0.9166666666666666,
+        "agreement": 0.9090909090909091,
         "hallucination": 0.0,
-        "mismatches": []
+        "mismatches": [
+          {
+            "item_id": "R3b",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "电动机选择含功率与转速"
+          }
+        ]
       },
       {
         "case_id": "real-10-med-case",
@@ -1042,52 +1072,9 @@
       {
         "case_id": "real-11-education-lesson",
         "recall": 0.9230769230769231,
-        "agreement": 0.4166666666666667,
+        "agreement": 1.0,
         "hallucination": 0.0,
-        "mismatches": [
-          {
-            "item_id": "R2a",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "课题与课时"
-          },
-          {
-            "item_id": "R2b",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "教材分析"
-          },
-          {
-            "item_id": "R2c",
-            "gold": "缺失",
-            "pred": "部分达标",
-            "desc": "学情分析"
-          },
-          {
-            "item_id": "R2e",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "教学重难点"
-          },
-          {
-            "item_id": "R2g",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "板书设计"
-          },
-          {
-            "item_id": "R2h",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "作业设计"
-          },
-          {
-            "item_id": "R2i",
-            "gold": "达标",
-            "pred": "部分达标",
-            "desc": "教学反思"
-          }
-        ]
+        "mismatches": []
       },
       {
         "case_id": "real-12-journalism",
@@ -1095,6 +1082,227 @@
         "agreement": 0.8333333333333334,
         "hallucination": 0.0,
         "mismatches": [
+          {
+            "item_id": "R5",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "直接引语不少于5处并标注身份"
+          }
+        ]
+      }
+    ],
+    "run_pipeline": [
+      {
+        "case_id": "real-01-cs-db",
+        "recall": 0.8888888888888888,
+        "agreement": 0.625,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R5",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "数据库设计给出E-R图与表结构"
+          },
+          {
+            "item_id": "R7",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "测试与结果分析给出用例预期实际"
+          },
+          {
+            "item_id": "R8",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "参考文献不少于3篇且正文标注引用"
+          }
+        ]
+      },
+      {
+        "case_id": "real-02-law-case",
+        "recall": 0.8888888888888888,
+        "agreement": 0.75,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3c",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "法律分析援引法条说明理由"
+          },
+          {
+            "item_id": "R5",
+            "gold": "达标",
+            "pred": "缺失",
+            "desc": "不得复制裁判文书超过200字"
+          }
+        ]
+      },
+      {
+        "case_id": "real-03-cn-literature",
+        "recall": 0.875,
+        "agreement": 1.0,
+        "hallucination": 0.0,
+        "mismatches": []
+      },
+      {
+        "case_id": "real-04-math-modeling",
+        "recall": 0.9090909090909091,
+        "agreement": 0.7,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R4",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "摘要写明方法结果结论"
+          },
+          {
+            "item_id": "R6",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "结果有数值并做灵敏度分析"
+          },
+          {
+            "item_id": "R7",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "参考文献至少4篇含1篇外文"
+          }
+        ]
+      },
+      {
+        "case_id": "real-05-en-translation",
+        "recall": 0.875,
+        "agreement": 0.7142857142857143,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3c",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "译例分析至少5例含原文译文分析"
+          },
+          {
+            "item_id": "R6",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "参考文献至少2项含翻译理论著作"
+          }
+        ]
+      },
+      {
+        "case_id": "real-06-physics-lab",
+        "recall": 0.8181818181818182,
+        "agreement": 0.8888888888888888,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R2e",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "数据处理含不确定度"
+          }
+        ]
+      },
+      {
+        "case_id": "real-07-chem-lab",
+        "recall": 1.0,
+        "agreement": 0.6363636363636364,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R3b",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "原理含反应方程式"
+          },
+          {
+            "item_id": "R3f",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "结果讨论"
+          },
+          {
+            "item_id": "R4",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "至少3次平行并计算相对平均偏差"
+          },
+          {
+            "item_id": "R6",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "反应方程式配平"
+          }
+        ]
+      },
+      {
+        "case_id": "real-08-econ-survey",
+        "recall": 1.0,
+        "agreement": 0.8181818181818182,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R5",
+            "gold": "达标",
+            "pred": "部分达标",
+            "desc": "结论与研究问题对应"
+          },
+          {
+            "item_id": "R6",
+            "gold": "缺失",
+            "pred": "部分达标",
+            "desc": "参考文献不少于5篇作者年份格式"
+          }
+        ]
+      },
+      {
+        "case_id": "real-09-mech-design",
+        "recall": 0.9166666666666666,
+        "agreement": 1.0,
+        "hallucination": 0.0,
+        "mismatches": []
+      },
+      {
+        "case_id": "real-10-med-case",
+        "recall": 0.8333333333333334,
+        "agreement": 1.0,
+        "hallucination": 0.0,
+        "mismatches": []
+      },
+      {
+        "case_id": "real-11-education-lesson",
+        "recall": 0.9230769230769231,
+        "agreement": 0.8333333333333334,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R2d",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "三维教学目标"
+          },
+          {
+            "item_id": "R4",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "教学过程含学生活动与课堂评价"
+          }
+        ]
+      },
+      {
+        "case_id": "real-12-journalism",
+        "recall": 1.0,
+        "agreement": 0.7142857142857143,
+        "hallucination": 0.0,
+        "mismatches": [
+          {
+            "item_id": "R4",
+            "gold": "部分达标",
+            "pred": "达标",
+            "desc": "采访对象不少于3人含利益相关方与专家"
+          },
           {
             "item_id": "R5",
             "gold": "缺失",
