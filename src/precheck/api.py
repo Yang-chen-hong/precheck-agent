@@ -22,7 +22,13 @@ import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -42,6 +48,21 @@ app.mount(
     StaticFiles(directory=Path(__file__).resolve().parent / "web"),
     name="static",
 )
+
+# ---- 新前端（web/）：Vite 构建产物旁路挂载 ----
+# 旧单页仍由 GET / 提供；只有显式设置 PRECHECK_WEB=next 才把 / 切到新前端。
+# 构建产物不进仓库（.gitignore 忽略 dist/），所以没构建时这里整体跳过，/app 返回 404。
+WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+HAS_WEB = (WEB_DIST / "index.html").exists()
+
+if HAS_WEB:
+    app.mount("/app/assets", StaticFiles(directory=WEB_DIST / "assets"), name="app-assets")
+
+    @app.get("/app", include_in_schema=False)
+    @app.get("/app/{path:path}", include_in_schema=False)
+    def app_spa(path: str = "") -> FileResponse:
+        """SPA 兜底：/app/* 全部交给前端路由，刷新子路由不会 404。"""
+        return FileResponse(WEB_DIST / "index.html")
 
 
 @app.middleware("http")
@@ -361,7 +382,10 @@ def api_plugins() -> dict:
 
 
 @app.get("/", response_class=HTMLResponse)
-def index() -> str:
+def index():
+    # 灰度开关：PRECHECK_WEB=next 且已构建时走新前端，否则原样返回旧单页（可一键回退）
+    if HAS_WEB and os.environ.get("PRECHECK_WEB") == "next":
+        return FileResponse(WEB_DIST / "index.html")
     return INDEX_HTML.replace("__VER__", __version__)
 
 

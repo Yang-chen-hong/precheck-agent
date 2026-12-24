@@ -1,0 +1,24 @@
+/* 设计令牌（T2 会补全尺度、语义色与浅色主题；这里只放壳需要的底色） */
+:root {
+  --bg: #0a0b0e;
+  --bg2: #0d0f13;
+  --panel: #12151a;
+  --line: rgba(255, 255, 255, 0.07);
+  --fg: #e9ebef;
+  --dim: #98a0aa;
+  --accent: #e2b44b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.7 "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
