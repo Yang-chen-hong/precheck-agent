@@ -17,8 +17,11 @@ MAX_CHUNKS = 12     # 最多提炼多少块（约 7.2 万字，再多的只提�
 OCR_MAX_PAGES = 12  # OCR 兜底最多处理多少页 / 张图
 
 
-def extract_text(path: Path, info: dict | None = None) -> str:
-    """把文件里的文字抽出来。抽不出（比如纯图片）就返回空串。"""
+def extract_text(path: Path, info: dict | None = None, *, ocr: bool = True) -> str:
+    """把文件里的文字抽出来。抽不出（比如纯图片）就返回空串。
+
+    ocr=False 用于"只要文字层、别为了 OCR 拖慢请求"的场合（如报告原文快照）。
+    """
     suf = path.suffix.lower()
     if suf in {".txt", ".md", ".csv"}:
         for enc in ("utf-8", "gb18030", "utf-16"):
@@ -30,7 +33,7 @@ def extract_text(path: Path, info: dict | None = None) -> str:
 
     if suf == ".pdf":
         text = _pdf_text(path)
-        if len(_squeeze(text)) < 80:
+        if ocr and len(_squeeze(text)) < 80:
             ocr = _ocr_pdf(path)
             if len(_squeeze(ocr)) > len(_squeeze(text)):
                 if info is not None:
@@ -50,7 +53,7 @@ def extract_text(path: Path, info: dict | None = None) -> str:
 
     if suf == ".pptx":
         text = _pptx_text(path)
-        if len(_squeeze(text)) < 200:
+        if ocr and len(_squeeze(text)) < 200:
             ocr = _ocr_pptx(path)
             if ocr.strip():
                 if info is not None:

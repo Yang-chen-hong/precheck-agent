@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import secrets
@@ -537,6 +538,30 @@ def api_check(
         stats = stats_of(findings)
         items = findings_to_dict(findings)
 
+        # 原文快照：报告写完后解包目录就删了，这里另存一份文本层，供前端"跳到原文那一句"
+        try:
+            from .source_store import (
+                collect_sources,
+                locate_doc_hints,
+                locate_spans,
+                save_sources,
+            )
+
+            docs = collect_sources(zip_path)
+            # 语义层的证据才常带原文引用，一起参与定位，抽屉里的 R07–R10 也就能跳原文
+            semantic_items = [
+                {"rule_id": str(v.get("rule") or ""), "evidence": str(v.get("evidence") or "")}
+                for v in verdicts
+            ]
+            targets = items + semantic_items
+            save_sources(
+                rid, docs,
+                spans=locate_spans(docs, targets),
+                hints=locate_doc_hints(docs, targets),
+            )
+        except Exception:  # noqa: BLE001 - 快照失败不该让检查失败
+            logging.getLogger(__name__).warning("原文快照失败 report_id=%s", rid, exc_info=True)
+
         # 同一个对话里可以反复传包（改完再审），只有显式新建才另起一个对话
         thread = _load_session(user, thread_id) if thread_id else None
         if thread is None:
@@ -756,6 +781,94 @@ def api_report(report_id: str, user: str = Depends(current_user)) -> str:
     if not path.exists() or _report_owner(report_id) != user:
         raise HTTPException(status_code=404, detail="报告不存在")
     return path.read_text(encoding="utf-8")
+
+
+def _own_report(report_id: str, user: str) -> str:
+    """报告的归属校验：只知道 ID 不足以读别人报告里的原文。"""
+    if not _REPORT_ID.match(report_id or ""):
+        raise HTTPException(status_code=404, detail="报告不存在")
+    if not (REPORT_DIR / f"{report_id}.md").exists() or _report_owner(report_id) != user:
+        raise HTTPException(status_code=404, detail="报告不存在")
+    return report_id
+
+
+@app.get("/api/report/{report_id}/source")
+def api_report_source(report_id: str, user: str = Depends(current_user)) -> dict:
+    """报告原文快照的目录 + 每条检查项的定位偏移。
+
+    前端拿 spans 里的 doc/start/end 去 /source/{index} 取窗口正文。
+    没有快照（老报告、纯图片提交）时 documents 为空，前端据此显示兜底文案。
+    """
+    from .source_store import load_sources
+
+    _own_report(report_id, user)
+    data = load_sources(report_id)
+    docs = data["documents"]
+    total = sum(len(d.get("text") or "") for d in docs)
+    return {
+        "documents": [
+            {
+                "index": i,
+                "name": d.get("name") or f"文档 {i + 1}",
+                "length": len(d.get("text") or ""),
+                "preview": " ".join((d.get("text") or "")[:90].split()),
+            }
+            for i, d in enumerate(docs)
+        ],
+        "spans": data["spans"],
+        "hints": data["hints"],
+        "total_chars": total,
+    }
+
+
+@app.get("/api/report/{report_id}/source/{index}")
+def api_report_source_doc(
+    report_id: str,
+    index: int,
+    start: int = -1,
+    end: int = -1,
+    context: int = 600,
+    user: str = Depends(current_user),
+) -> dict:
+    """取某份原文的一个窗口。
+
+    start/end 是证据在原文里的绝对偏移（来自 spans），context 是前后各带多少字。
+    不给 start/end 就返回开头一段，用于"只看文档"。
+    """
+    from .source_store import load_sources
+
+    _own_report(report_id, user)
+    docs = load_sources(report_id)["documents"]
+    if index < 0 or index >= len(docs):
+        raise HTTPException(status_code=404, detail="文档不存在")
+    text = str(docs[index].get("text") or "")
+    ctx = max(0, min(int(context), 5000))
+
+    if start < 0 or end <= start:
+        head = min(len(text), max(ctx * 2, 1200))
+        return {
+            "index": index,
+            "name": docs[index].get("name") or f"文档 {index + 1}",
+            "text": text[:head],
+            "start": 0,
+            "end": 0,
+            "total": len(text),
+            "quote": "",
+        }
+
+    s = min(max(start, 0), len(text))
+    e = min(max(end, s), len(text))
+    lo = max(0, s - ctx)
+    hi = min(len(text), e + ctx)
+    return {
+        "index": index,
+        "name": docs[index].get("name") or f"文档 {index + 1}",
+        "text": text[lo:hi],
+        "start": lo,
+        "end": hi,
+        "total": len(text),
+        "quote": text[s:e],
+    }
 
 
 # ---------- 资料总结：课件 / 通知 → 笔记 ----------
@@ -1537,8 +1650,8 @@ html[data-theme="light"] .login{
 .prog-steps em{display:block;font-style:normal;font-size:11.4px;color:var(--dim2);line-height:1.6;margin-top:1px}
 
 /* ================= 报告审阅抽屉 ================= */
-.rep{width:min(880px,95vw);max-width:95vw}
-.rep-body{flex:1;display:grid;grid-template-columns:294px 1fr;min-height:0}
+.rep{width:min(1240px,96vw);max-width:96vw}
+.rep-body{flex:1;display:grid;grid-template-columns:250px 340px 1fr;min-height:0;position:relative}
 .rep-nav{overflow-y:auto;border-right:1px solid var(--line);padding:8px;background:var(--bg2)}
 .rep-nav .rg{
   font-size:10.3px;letter-spacing:.1em;color:var(--dim2);text-transform:uppercase;
@@ -1579,8 +1692,43 @@ html[data-theme="light"] .login{
 }
 .rm-acts button:hover{border-color:var(--accent-line);color:var(--accent);background:var(--accent-bg)}
 
+/* 第三栏：原文 + 命中高亮 */
+.rep-src{
+  position:relative;overflow-y:auto;border-left:1px solid var(--line);
+  background:var(--code-bg);padding:14px 16px 40px;min-width:0;
+}
+.rs-head{position:sticky;top:-14px;z-index:2;display:flex;align-items:center;gap:8px;
+  padding:6px 0 10px;margin:-6px 0 4px;background:var(--code-bg)}
+.rs-name{font-size:11.5px;color:var(--dim2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.rs-badge{font-size:10.5px;padding:1px 7px;border-radius:99px;flex:none;
+  border:1px solid var(--accent-line);color:var(--accent);background:var(--accent-bg)}
+.rs-badge.mute{border-color:var(--line2);color:var(--dim2);background:transparent}
+.rep-src pre{margin:0;font:12.4px/1.95 "JetBrains Mono","SF Mono",Consolas,monospace;
+  color:var(--code-fg);white-space:pre-wrap;word-break:break-word}
+.rep-src mark{background:rgba(226,180,75,.34);color:var(--fg);border-radius:3px;padding:0 1px;
+  box-shadow:0 0 0 2px rgba(226,180,75,.18)}
+html[data-theme="light"] .rep-src mark{background:rgba(138,98,18,.24)}
+.rs-empty{font-size:12.3px;color:var(--dim2);line-height:1.9}
+.rs-docs{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 12px}
+.rs-docs button{border:1px solid var(--line);background:var(--panel);color:var(--dim);
+  border-radius:7px;padding:4px 9px;font:11.5px/1.4 inherit;font-family:inherit;
+  cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:.14s}
+.rs-docs button:hover{color:var(--fg);border-color:var(--line2)}
+.rs-docs button.on{color:var(--accent);border-color:var(--accent-line);background:var(--accent-bg)}
+.rs-back{display:none;border:1px solid var(--line);background:var(--panel);color:var(--dim);
+  border-radius:7px;padding:3px 9px;font-size:11px;font-family:inherit;cursor:pointer;flex:none}
+.rep-src-btn{display:none}
+
 /* ================= 响应式 ================= */
-@media(max-width:1200px){ .rep-body{grid-template-columns:246px 1fr} }
+@media(max-width:1280px){ .rep-body{grid-template-columns:220px 300px 1fr} }
+@media(max-width:1100px){
+  /* 窄屏放不下三栏：原文改成"整块切换"，不压缩到看不清 */
+  .rep-body{grid-template-columns:200px 1fr}
+  .rep-src{position:absolute;inset:0;z-index:3;display:none;border-left:0}
+  .rep-body.src-on .rep-src{display:block}
+  .rep-src-btn{display:inline-block}
+  .rs-back{display:inline-block}
+}
 @media(max-width:1040px){ :root{--content:100%} }
 @media(max-width:900px){
   .side{position:fixed;left:0;top:0;bottom:0;z-index:40;transform:translateX(-102%);
@@ -1953,7 +2101,7 @@ html[data-theme="light"] .login{
     <div class="dhint">每次检查出的「未通过」会自动进这里，方便复盘。点 × 可单条删除。</div>
   </aside>
 
-  <!-- 报告审阅：左列逐条导航，右列判定理由 / 原文证据 / 修改建议 -->
+  <!-- 报告审阅：左列逐条导航，中列判定理由 / 证据，右列原文与高亮定位 -->
   <aside class="drawer rep" id="repDrawer">
     <div class="dhead">
       <div class="dava">报</div>
@@ -1961,11 +2109,13 @@ html[data-theme="light"] .login{
         <div class="nm">检查报告</div>
         <div class="st" id="repState">逐条核对</div>
       </div>
+      <button class="dclose rep-src-btn" id="repSrcBtn" title="查看原文">原文</button>
       <button class="dclose" id="repClose" title="收起">×</button>
     </div>
-    <div class="rep-body">
+    <div class="rep-body" id="repBody">
       <div class="rep-nav" id="repNav"></div>
       <div class="rep-main" id="repMain"></div>
+      <div class="rep-src" id="repSrc"></div>
     </div>
   </aside>
 </div>
@@ -2540,6 +2690,15 @@ $('repNav').addEventListener('click', e => {
   if (b) showRepItem(b.dataset.rid);
 });
 $('repClose').addEventListener('click', () => $('repDrawer').classList.remove('on'));
+$('repSrcBtn').addEventListener('click', () => {
+  $('repBody').classList.toggle('src-on');
+});
+$('repSrc').addEventListener('click', e => {
+  const back = e.target.closest('[data-src-back]');
+  if (back){ $('repBody').classList.remove('src-on'); return; }
+  const d = e.target.closest('[data-src-doc]');
+  if (d) loadSrcDoc(Number(d.dataset.srcDoc), null);
+});
 $('repMain').addEventListener('click', e => {
   const cp = e.target.closest('[data-copy]');
   if (cp){
@@ -3157,14 +3316,38 @@ function progressCard(){
 
 /* ---------- 报告审阅抽屉 ---------- */
 let REP = null;
+let REP_CUR = '';
+/* 原文快照：docs 是文档目录，spans 是"证据 → 文档内偏移"，hints 只定位到文件 */
+let REPSRC = {rid:'', docs:[], spans:{}, hints:{}, cache:{}};
+const escAttr = s => esc(s).replace(/"/g, '&quot;');
 
 function openRepDrawer(j){
   if (!j || !j.findings) return;
-  REP = j;
+  REP = j; REP_CUR = '';
+  REPSRC = {rid:'', docs:[], spans:{}, hints:{}, cache:{}};
+  $('repBody').classList.remove('src-on');
+  $('repSrc').innerHTML = '<div class="rs-empty">正在读取原文快照…</div>';
   const stats = j.stats || {total: j.findings.length};
-  $('repState').textContent = (j.zip || '提交包') + ' · ' + stats.total + ' 条规则';
-  const bad = j.findings.filter(f => f.violated);
-  const good = j.findings.filter(f => !f.violated);
+  /* 深度检查的语义判定（R07–R10）不在 findings 里：补成条目，否则抽屉里根本看不到、也就无从跳到原文 */
+  const vmap = {};
+  (j.verdicts || []).forEach(v => { if (v && v.rule) vmap[v.rule] = v; });
+  const synth = Object.keys(vmap)
+    .filter(r => !j.findings.some(f => f.rule_id === r))
+    .map(r => {
+      const v = vmap[r];
+      const label = SEMDESC[r] || '报告内容';
+      return {
+        rule_id: r, severity: 'critical', plain: label, desc: label, fix: '',
+        evidence: v.evidence || '', violated: v.verdict === 'fail', semantic: true
+      };
+    });
+  REP.vmap = vmap;
+  REP.list = j.findings.concat(synth);
+  $('repState').textContent = (j.zip || '提交包') + ' · ' + stats.total + ' 条规则' +
+    (synth.length ? ' · 语义 ' + synth.length : '');
+  const isBad = f => f.violated || (vmap[f.rule_id] && vmap[f.rule_id].verdict === 'fail');
+  const bad = REP.list.filter(isBad);
+  const good = REP.list.filter(f => !isBad(f));
   let html = '';
   if (bad.length){
     html += '<div class="rg">需要改 · ' + bad.length + '</div>' + bad.map(f => {
@@ -3184,31 +3367,125 @@ function openRepDrawer(j){
   if (first) showRepItem(first.rule_id);
   else $('repMain').innerHTML = '<div class="empty2">没有可显示的条目</div>';
   $('repDrawer').classList.add('on');
+  /* 历史消息里只有 report_url，没有 report_id；从 URL 里取回来才能查到原文快照 */
+  const rid = j.report_id || (j.report_url ? String(j.report_url).split('/').pop() : '');
+  loadRepSource(rid || '');
+}
+
+async function loadRepSource(rid){
+  if (!rid){ renderSrcEmpty('这份结果没有报告 ID，看不到原文快照。'); return; }
+  try{
+    const r = await api('/api/report/' + encodeURIComponent(rid) + '/source', {});
+    if (!r.ok) throw new Error(String(r.status));
+    const d = await r.json();
+    REPSRC = {rid, docs:d.documents || [], spans:d.spans || {}, hints:d.hints || {}, cache:{}};
+  }catch(err){
+    REPSRC = {rid, docs:[], spans:{}, hints:{}, cache:{}};
+  }
+  if (REP_CUR) showRepSource(REP_CUR);
+}
+
+function showRepSource(rid){
+  if (!REPSRC.rid) return;                       // 还在加载，面板保持"读取中"
+  const sp = REPSRC.spans[rid];
+  if (sp && typeof sp.doc === 'number'){ loadSrcDoc(sp.doc, sp); return; }
+  const hint = REPSRC.hints[rid];
+  const idx = typeof hint === 'number' ? hint : (REPSRC.docs.length ? 0 : -1);
+  if (idx < 0){ renderSrcEmpty('这份报告没有保存原文快照（提交包里没有可读取的文字）。'); return; }
+  loadSrcDoc(idx, null);
+}
+
+async function loadSrcDoc(index, span){
+  const docs = REPSRC.docs || [];
+  const doc = docs.find(d => d.index === index);
+  if (!doc){ renderSrcEmpty('找不到这份文档。'); return; }
+  const start = span ? span.start : -1;
+  const end = span ? span.end : -1;
+  const key = index + ':' + start + ':' + end;
+  let data = REPSRC.cache[key];
+  if (!data){
+    try{
+      const qs = span ? ('?start=' + start + '&end=' + end) : '';
+      const r = await api('/api/report/' + encodeURIComponent(REPSRC.rid) + '/source/' + index + qs, {});
+      if (!r.ok) throw new Error(String(r.status));
+      data = await r.json();
+      REPSRC.cache[key] = data;
+    }catch(err){
+      renderSrcEmpty('原文读取失败，请稍后重试。');
+      return;
+    }
+  }
+  renderSrcWindow(data, span, index);
+}
+
+function renderSrcWindow(data, span, index){
+  const text = data.text || '';
+  let body = esc(text);
+  let hit = false;
+  if (span && span.end > span.start && span.start >= data.start && span.end <= data.end){
+    const a = span.start - data.start;
+    const b = span.end - data.start;
+    body = esc(text.slice(0, a)) + '<mark id="repMark">' + esc(text.slice(a, b)) + '</mark>' +
+           esc(text.slice(b));
+    hit = true;
+  }
+  const docs = REPSRC.docs || [];
+  const list = docs.length > 1 ? '<div class="rs-docs">' + docs.map(d =>
+    '<button data-src-doc="' + d.index + '" class="' + (d.index === index ? 'on' : '') + '" title="' +
+    escAttr(d.name) + '">' + esc(d.name) + '</button>').join('') + '</div>' : '';
+  const head = '<div class="rs-head">' +
+    '<span class="rs-name" title="' + escAttr(data.name || '') + '">' + esc(data.name || '') + '</span>' +
+    '<span class="rs-badge' + (hit ? '' : ' mute') + '">' + (hit ? '已定位' : '原文') + '</span>' +
+    '<button class="rs-back" data-src-back="1">返回判定</button>' +
+    '</div>';
+  const note = hit ? '' : '<div class="rs-empty" style="margin:2px 0 10px">' +
+    '这条没有可直接定位的原文，已打开最相关的一份文档。' +
+    '证据能在原文里精确定位时，这一栏会自动高亮并滚动到那一句。</div>';
+  $('repSrc').innerHTML = head + list + note + '<pre>' + body + '</pre>';
+  const box = $('repSrc');
+  box.scrollTop = 0;
+  const mk = $('repMark');
+  if (mk) box.scrollTop = Math.max(0, mk.offsetTop - box.clientHeight / 2);
+}
+
+function renderSrcEmpty(msg){
+  $('repSrc').innerHTML = '<div class="rs-head"><span class="rs-name">原文</span>' +
+    '<button class="rs-back" data-src-back="1">返回判定</button></div>' +
+    '<div class="rs-empty">' + esc(msg) + '</div>';
 }
 
 function showRepItem(rid){
   if (!REP) return;
-  const f = (REP.findings || []).find(x => x.rule_id === rid);
+  REP_CUR = rid;
+  const f = (REP.list || REP.findings || []).find(x => x.rule_id === rid);
   document.querySelectorAll('#repNav .rep-item')
     .forEach(b => b.classList.toggle('on', b.dataset.rid === rid));
   if (!f) return;
   const sev = SEV[f.severity] || SEV.suggestion;
-  const ok = !f.violated;
+  const v = (REP.vmap || {})[f.rule_id];
+  const vFail = !!(v && v.verdict === 'fail');
+  const ok = !f.violated && !vFail;
   const title = f.plain || f.desc || f.rule_id;
+  const ev = ((v && (v.evidence || '').trim()) || f.evidence || '').trim();
+  const vtag = v
+    ? ' · 语义层' + (vFail ? '未通过' : '通过') +
+      (typeof v.confidence === 'number' ? ' · 置信度 ' + v.confidence.toFixed(2) : '')
+    : '';
   $('repMain').innerHTML =
     '<div class="rm-tag">' + (ok ? '已通过' : sev.label) + '</div>' +
     '<h3>' + esc(title) + '</h3>' +
-    '<div class="rm-rid">' + esc(f.rule_id) + (f.title ? ' · ' + esc(f.title) : '') + '</div>' +
+    '<div class="rm-rid">' + esc(f.rule_id) + (f.title ? ' · ' + esc(f.title) : '') + esc(vtag) + '</div>' +
     '<div class="rm-block"><h5>问题在哪（原文证据）</h5>' +
-      (f.evidence ? '<q>' + esc(f.evidence) + '</q>'
-                  : '<p class="rm-empty">这条没有定位到具体原文' + (ok ? '，判定为通过。' : '，按缺失处理。') + '</p>') +
+      (ev ? '<q>' + esc(ev) + '</q>'
+          : '<p class="rm-empty">这条没有定位到具体原文' + (ok ? '，判定为通过。' : '，按缺失处理。') + '</p>') +
     '</div>' +
     '<div class="rm-block"><h5>怎么改</h5><p>' +
       (f.fix ? esc(f.fix) : '按这条要求补齐对应内容。') + '</p></div>' +
     '<div class="rm-acts">' +
-      (f.evidence ? '<button data-copy="' + esc(f.evidence) + '">复制原文证据</button>' : '') +
-      '<button data-ask="' + esc(title) + ' 这条我该怎么改？">问问怎么改</button>' +
+      (ev ? '<button data-copy="' + escAttr(ev) + '">复制原文证据</button>' : '') +
+      '<button data-ask="' + escAttr(title) + ' 这条我该怎么改？">问问怎么改</button>' +
     '</div>';
+  showRepSource(rid);
 }
 
 /* ---------- 平台视图切换 ---------- */
