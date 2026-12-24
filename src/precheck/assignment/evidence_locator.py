@@ -15,7 +15,7 @@ from typing import Any
 
 from .llm import call_llm
 
-from .schemas import Coverage, Evidence, RubricItem
+from .schemas import Coverage, Evidence, EvidenceSpan, RubricItem
 
 logger = logging.getLogger(__name__)
 
@@ -28,15 +28,20 @@ SYSTEM_PROMPT = """你是作业稿件的证据定位器。给定若干条检查�
    - "full"：有完整支撑（该写的都写了）
    - "partial"：只写了一半（例如要求"含实验原理与公式推导"，稿件只有原理没有推导）
    - "none"：完全找不到
-4. 一条要求只给一条最有代表性的证据；不要列多个候选。
-5. 稿件开头的【提交文件信息】行里有文件名和正文字数：涉及"文件命名""字数/篇幅"的要求，
+4. 每条要求通常给一条最有代表性的证据。**例外**：要求本身带数量（"至少 3 处原文""3 组平行数据"
+   "5 个例子"）时，请按条给出多个片段（最多 4 条），每条都必须是独立的一处原文，
+   不要让一条引文代表全部。
+5. 只判断**这一条要求**：要求彼此是拆开核对的，别的条目写没写不影响这条。
+6. 稿件开头的【提交文件信息】行里有文件名和正文字数：涉及"文件命名""字数/篇幅"的要求，
    证据直接引用这一行（例如"文件名：202530224014_杨陈宏_课设报告.docx"），不要因为正文里没有就判 none。
-6. 只输出 JSON，不要解释、不要 Markdown 代码块。"""
+7. 只输出 JSON，不要解释、不要 Markdown 代码块。"""
 
 LOCATE_PROMPT_TEMPLATE = """请为下列每条要求定位证据。
 
 【输出 JSON】
 {{"evidence": [{{"item_id": "R1", "evidence_quote": "稿件原文", "evidence_location": "第 2 章 / 3.1 节", "coverage": "full|partial|none"}}]}}
+
+同一个 item_id 可以出现多条（数量类要求按条给），最多 4 条。
 
 【检查要求】
 {items_block}
@@ -143,9 +148,13 @@ async def _locate_chunk(
 
 
 def _parse_evidence(entries: list[Any], chunk: list[RubricItem]) -> dict[str, Evidence]:
-    """解析一批定位结果；type/coverage 非法时按 none 处理。"""
+    """解析一批定位结果；type/coverage 非法时按 none 处理。
+
+    同一条要求允许多条证据（数量类要求）：第一条当主证据，其余进 spans，
+    判定器与报告都能看到"写了 3 处"而不是"只写了 1 处"。
+    """
     valid_ids = {item.id for item in chunk}
-    parsed: dict[str, Evidence] = {}
+    grouped: dict[str, list[Evidence]] = {}
 
     for entry in entries:
         if not isinstance(entry, dict):
@@ -165,16 +174,38 @@ def _parse_evidence(entries: list[Any], chunk: list[RubricItem]) -> dict[str, Ev
             coverage = Coverage.none
         if coverage is Coverage.none:
             quote, location = "", ""
-        parsed[item_id] = Evidence(
-            item_id=item_id,
-            evidence_quote=quote,
-            evidence_location=location,
-            coverage=coverage,
+        grouped.setdefault(item_id, []).append(
+            Evidence(
+                item_id=item_id,
+                evidence_quote=quote,
+                evidence_location=location,
+                coverage=coverage,
+            )
         )
 
+    parsed: dict[str, Evidence] = {}
     for item in chunk:
-        parsed.setdefault(item.id, Evidence(item_id=item.id, coverage=Coverage.none))
+        parsed[item.id] = _merge_entries(item.id, grouped.get(item.id) or [])
     return parsed
+
+
+def _merge_entries(item_id: str, entries: list[Evidence]) -> Evidence:
+    """把同一条目的多条证据合并成一条：主证据取第一条，其余进 spans。"""
+    usable = [entry for entry in entries if entry.coverage is not Coverage.none and entry.evidence_quote]
+    if not usable:
+        return Evidence(item_id=item_id, coverage=Coverage.none)
+    main = usable[0]
+    spans = [
+        EvidenceSpan(quote=entry.evidence_quote, location=entry.evidence_location, coverage=entry.coverage)
+        for entry in usable[1:]
+    ]
+    return Evidence(
+        item_id=item_id,
+        evidence_quote=main.evidence_quote,
+        evidence_location=main.evidence_location,
+        coverage=main.coverage,
+        spans=spans,
+    )
 
 
 def _number_paragraphs(text: str) -> str:

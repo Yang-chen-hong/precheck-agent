@@ -28,7 +28,9 @@ SYSTEM_PROMPT = """你是作业达标判定器。你只依据两样东西判定�
    - "不适用"：该要求与这份作业的类型明显不符（例如要求"提交源码"但这是纯理论作业，且要求本身允许）
 3. fix_suggestion 必须具体：缺什么就写"补什么、写在哪一节"，不要写"请完善"。
 4. reason 一句话，必须引用证据里的内容或说明"未找到相关段落"。
-5. 只输出 JSON，不要解释、不要 Markdown 代码块。"""
+5. 证据可能有多条（数量类要求，如"至少 3 处原文"）：多段引文合起来支撑同一条要求，
+   请按整体判断，不要因为第一条只写了一处就判部分达标。
+6. 只输出 JSON，不要解释、不要 Markdown 代码块。"""
 
 JUDGE_PROMPT_TEMPLATE = """请判定这条要求是否达标。
 
@@ -43,6 +45,7 @@ JUDGE_PROMPT_TEMPLATE = """请判定这条要求是否达标。
 - 覆盖度：{coverage}
 - 证据原文："{evidence_quote}"
 - 位置：{evidence_location}
+{extra_spans}
 
 【输出 JSON】
 {{"item_id": "{item_id}", "verdict": "达标|部分达标|缺失|不适用", "reason": "一句话理由", "fix_suggestion": "具体怎么改", "confidence": 0.0}}
@@ -107,6 +110,7 @@ async def _judge_one(
         source_quote=item.source_quote,
         evidence_quote=evidence.evidence_quote,
         evidence_location=evidence.evidence_location or "未标注",
+        extra_spans=_spans_block(evidence),
     )
 
     for attempt in range(max_retries + 1):
@@ -158,6 +162,18 @@ def _parse_judgement(payload: dict[str, Any], item: RubricItem) -> Judgement | N
         model_confidence=model_confidence,
         source="llm",
     )
+
+
+def _spans_block(evidence: Evidence) -> str:
+    """把多片段证据拼成提示里的附加段落；没有片段时留空行，不破坏模板。"""
+    spans = [span for span in evidence.spans if span.quote]
+    if not spans:
+        return ""
+    lines = ["- 其余证据片段："]
+    for index, span in enumerate(spans, start=1):
+        location = span.location or "未标注"
+        lines.append(f'  {index}. 「{span.quote[:200]}」（{location}，覆盖度 {span.coverage.value}）')
+    return "\n".join(lines)
 
 
 def _as_confidence(value: Any) -> float | None:

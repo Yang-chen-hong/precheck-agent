@@ -144,6 +144,12 @@ def _deterministic_issue(
     if judgement.source != "rule" and quote and evidence.coverage is not Coverage.none:
         if not _quote_in_text(quote, text):
             return "引文核验", "引文无法在原文中定位，疑似改写或编造"
+    if judgement.source != "rule":
+        # 多片段证据逐个核验：只要有一段是编的，这条结论就不能当自动结论
+        span_quotes = [span.quote.strip() for span in evidence.spans if span.quote.strip()]
+        bad = [span for span in span_quotes if not _quote_in_text(span, text)]
+        if bad:
+            return "引文核验", f"{len(bad)}/{len(span_quotes)} 个证据片段无法在原文中定位"
 
     if judgement.verdict is Verdict.pass_ and evidence.coverage is Coverage.none:
         return "自洽核验", "判定为达标，但没有任何证据支撑"

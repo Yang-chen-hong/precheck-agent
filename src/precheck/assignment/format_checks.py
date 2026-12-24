@@ -19,9 +19,14 @@ from .schemas import Coverage, Evidence, RubricItem
 _STUDENT_ID = re.compile(r"\d{8,}")
 _WORD_COUNT = re.compile(r"(?:不少于|至少|不低于|大于等于)\s*(\d+)\s*(?:字|字符)")
 _WORD_LIMIT = re.compile(r"(?:不超过|不多于|不得超过|以内|以下)\s*(\d+)\s*(?:字|字符)")
+_WORD_LIMIT_TAIL = re.compile(r"(\d+)\s*(?:字|字符)\s*(?:以内|以下|之内)")
 _PAGE_COUNT = re.compile(r"(?:不少于|至少|不低于)\s*(\d+)\s*页")
 _HEADING = re.compile(r"^(#{1,6})\s*(.+)$")
 _PAGE_MARK = re.compile(r"\[第\s*\d+\s*页\]")
+
+# 全文口径的作用域词：数量要求落在这些词上，才是统计整篇字数
+_GLOBAL_SCOPE = ("正文", "全文", "整篇", "文章", "论文", "报告", "作业", "篇幅", "字数", "全篇")
+_DOC_HEADING = ("报告", "说明书", "论文", "课程设计", "作业")
 
 
 def split_sections(text: str) -> dict[str, str]:
@@ -73,28 +78,67 @@ def verdict_for_count(actual: int, required: int, *, upper: bool = False, sectio
     return "缺失"
 
 
-def section_for(item: RubricItem, text: str) -> tuple[str, str] | None:
-    """找到这条要求所指的章节，返回 (标题, 正文)；找不到返回 None。
+def _constraint_from(text: str) -> tuple[int, bool, str | None] | None:
+    """从一段要求文字里取出数量要求，返回 (阈值, 是否上限, 作用域短语)。
 
-    做法：取要求描述里"不少于/不超过"之前的短语作为章节名（如"译文不少于 600 字" → "译文"），
-    再在标题里找包含该短语的一节。找不到就不猜，交回模型。
+    作用域 = 数量词前面的那个短语（"源文本简介（100 字以内）" → "源文本简介"）；
+    落在「正文/全文/报告」这类词上就是全文口径，返回 None 表示不限章节。
     """
-    desc = f"{item.desc} {item.source_quote}"
-    match = _WORD_COUNT.search(desc) or _WORD_LIMIT.search(desc)
-    if not match:
+    candidates: list[tuple[re.Match[str], bool]] = []
+    match = _WORD_COUNT.search(text)
+    if match:
+        candidates.append((match, False))
+    for pattern in (_WORD_LIMIT, _WORD_LIMIT_TAIL):
+        match = pattern.search(text)
+        if match:
+            candidates.append((match, True))
+    if not candidates:
         return None
-    prefix = desc[: match.start()].strip(" ，,。:：的")
-    if not prefix:
-        return None
-    # 取最后 2–6 个字作为章节关键词，避免把"报告正文"整句当标题
-    keywords = [prefix[-length:] for length in (6, 5, 4, 3, 2)]
+    match, upper = min(candidates, key=lambda pair: pair[0].start())
+    required = int(match.group(1))
+    prefix = text[: match.start()].strip(" ，,。:：的")
+    clauses = [part.strip(" 的") for part in re.split(r"[：:，,。；;（(、]", prefix)]
+    clauses = [part for part in clauses if part]
+    clause = clauses[-1] if clauses else ""
+    if not clause or any(word in clause for word in _GLOBAL_SCOPE):
+        return required, upper, None
+    return required, upper, clause
+
+
+def resolve_constraint(item: RubricItem) -> tuple[int, bool, str | None] | None:
+    """这条要求的数量约束。
+
+    先看 desc；desc 里没有数量词才退回 source_quote，且只接受全文口径 ——
+    同一句原文常并排多个数量要求（"源文本简介（100 字以内）、译文（不少于 600 字）"），
+    拿整句去找，会把简介的 100 字算成译文的 600 字，这是偏严错判的根源之一。
+    """
+    constraint = _constraint_from(item.desc or "")
+    if constraint is not None:
+        return constraint
+    fallback = _constraint_from(item.source_quote or "")
+    if fallback is not None and fallback[2] is None:
+        return fallback
+    return None
+
+
+def _section_by_phrase(phrase: str, text: str) -> tuple[str, str] | None:
+    """按作用域短语找章节；找不到返回 None（不猜）。"""
+    keywords = [phrase[-length:] for length in (6, 5, 4, 3, 2) if len(phrase) >= length]
     for heading, body in split_sections(text).items():
         # 文档标题（"xx 报告""xx 说明书"）不是章节，否则"说明书不少于 2000 字"会匹配到标题行
-        if any(word in heading for word in ("报告", "说明书", "论文", "课程设计", "作业")):
+        if any(word in heading for word in _DOC_HEADING):
             continue
         if any(keyword and keyword in heading for keyword in keywords):
             return heading, body
     return None
+
+
+def section_for(item: RubricItem, text: str) -> tuple[str, str] | None:
+    """这条要求所指的章节（标题, 正文）；全文口径或找不到章节时返回 None。"""
+    constraint = resolve_constraint(item)
+    if constraint is None or constraint[2] is None:
+        return None
+    return _section_by_phrase(constraint[2], text)
 
 
 @dataclass
@@ -498,32 +542,33 @@ def precheck(items: list[RubricItem], facts: FormatFacts, text: str = "") -> dic
             result[item.id] = _check_naming(item, facts, meta_line)
             continue
 
-        # 2) 字数要求：先看是否只约束某一节，再退回全文统计
-        bounded = _WORD_COUNT.search(desc) or _WORD_LIMIT.search(desc)
-        bounded = bounded or _WORD_COUNT.search(item.source_quote) or _WORD_LIMIT.search(item.source_quote)
-        if bounded:
-            required = int(bounded.group(1))
-            upper = bool(_WORD_LIMIT.search(desc) or _WORD_LIMIT.search(item.source_quote))
-            section = section_for(item, text) if text else None
-            if section is not None:
-                heading, body = section
-                actual = count_chars(body)
-                verdict = verdict_for_count(actual, required, upper=upper, section=True)
-                coverage = {
-                    "达标": Coverage.full,
-                    "部分达标": Coverage.partial,
-                    "缺失": Coverage.none,
-                }[verdict]
-                heading_line = body.splitlines()[0] if body else f"## {heading}"
-                result[item.id] = Evidence(
-                    item_id=item.id,
-                    evidence_quote=heading_line,
-                    evidence_location=f"章节「{heading}」（{actual}/{required} 字）",
-                    coverage=coverage,
-                )
+        # 2) 字数要求：数量词绑定到它自己的作用域，找不到章节就交回模型
+        constraint = resolve_constraint(item)
+        if constraint is not None:
+            required, upper, scope = constraint
+            if scope is None:
+                result[item.id] = _check_word_count(item, facts, meta_line, required, upper=upper)
                 continue
-
-            result[item.id] = _check_word_count(item, facts, meta_line, required, upper=upper)
+            section = _section_by_phrase(scope, text) if text else None
+            if section is None:
+                # 作用域章节不存在时不能用全文兜底：
+                # 「简介 100 字以内」被拿去和全文 830 字比，会把达标判成部分达标。
+                continue
+            heading, body = section
+            actual = count_chars(body)
+            verdict = verdict_for_count(actual, required, upper=upper, section=True)
+            coverage = {
+                "达标": Coverage.full,
+                "部分达标": Coverage.partial,
+                "缺失": Coverage.none,
+            }[verdict]
+            heading_line = body.splitlines()[0] if body else f"## {heading}"
+            result[item.id] = Evidence(
+                item_id=item.id,
+                evidence_quote=heading_line,
+                evidence_location=f"章节「{heading}」（{actual}/{required} 字）",
+                coverage=coverage,
+            )
             continue
 
         # 2.5) 章节存在性（“须包含 X 章节”）：按标题确定性判定
@@ -615,4 +660,4 @@ def _check_word_count(
 
 
 __all__ = ["collect_facts", "precheck", "FormatFacts", "split_sections",
-           "count_chars", "verdict_for_count", "section_for"]
+           "count_chars", "verdict_for_count", "section_for", "resolve_constraint"]

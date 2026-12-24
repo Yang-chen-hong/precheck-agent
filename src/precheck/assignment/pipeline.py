@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .evidence_locator import locate_evidence
-from .format_checks import collect_facts, precheck
+from .format_checks import collect_facts, precheck, split_sections
 from .judge import judge_items
 from .report import render_markdown
 from .requirement_extractor import extract_requirement
@@ -21,14 +21,18 @@ from .schemas import (
     CheckReport,
     Coverage,
     Evidence,
+    EvidenceSpan,
     Judgement,
     ReportRow,
     Rubric,
+    RubricItem,
     Verdict,
     contiguous_quote,
 )
 
 logger = logging.getLogger(__name__)
+
+_QUANTITY = re.compile(r"(?:至少|不少于|不低于)\s*(\d+)\s*(?:处|例|次|条|篇|个|组|项)")
 
 from .parsers import DocumentParseError, parse_document, supported_suffixes
 
@@ -154,6 +158,25 @@ async def evaluate_with_rubric(
         evidence[item_id] = evidence_item
     logger.info("确定性前置检查覆盖 %d 条（文件名/字数/章节/公式等）", len(computed))
 
+    # 判定前先把证据坐实：引文补全整句、补上「文件 · 章节 · 字符偏移」，
+    # 数量类要求再补一节正文。判定器看到的必须是判定所需的全部证据 ——
+    # 半句引文/单个例证都会让"写了 5 例"被读成"只写了 1 例"。
+    for item in rubric.items:
+        evidence_item = evidence[item.id]
+        # 规则通道的引文是为可读性拼的（"章节：正文" / 多行用 / 连接），原文里不连续；
+        # 统一回退到连续片段，保证报告里每条引文都能逐字核对（幻觉率口径）。
+        if evidence_item.evidence_quote:
+            fixed = contiguous_quote(document_context, evidence_item.evidence_quote)
+            if fixed != evidence_item.evidence_quote:
+                evidence_item = evidence_item.model_copy(update={"evidence_quote": fixed})
+        evidence_item = evidence_item.locate(submission_text, submission_name)
+        scope = _scope_span(item, evidence_item, submission_text)
+        if scope is not None:
+            evidence_item = evidence_item.model_copy(
+                update={"spans": [*evidence_item.spans, scope]}
+            )
+        evidence[item.id] = evidence_item
+
     pairs = [(item, evidence[item.id]) for item in rubric.items]
     judgements = await judge_items(pairs)
 
@@ -181,21 +204,13 @@ async def evaluate_with_rubric(
     rows: list[ReportRow] = []
     rule_agrees_map: dict[str, bool | None] = {}
     for item in rubric.items:
-        evidence_item = evidence[item.id]
-        # 规则通道的引文是为可读性拼的（"章节：正文" / 多行用 / 连接），原文里不连续；
-        # 统一回退到连续片段，保证报告里每条引文都能逐字核对（幻觉率口径）。
-        if evidence_item.evidence_quote:
-            fixed = contiguous_quote(document_context, evidence_item.evidence_quote)
-            if fixed != evidence_item.evidence_quote:
-                evidence_item = evidence_item.model_copy(update={"evidence_quote": fixed})
-        located = evidence_item.locate(submission_text, submission_name)
+        located = evidence[item.id]
         rule_item = computed.get(item.id)
         rule_agrees = None
         if rule_item is not None:
             rule_agrees = verdict_of[rule_item.coverage] is judgements[item.id].verdict
         rule_agrees_map[item.id] = rule_agrees
         judgement = calibrate(judgements[item.id], located, rule_agrees=rule_agrees)
-        evidence[item.id] = located
         judgements[item.id] = judgement
         rows.append(ReportRow(item=item, evidence=located, judgement=judgement))
 
@@ -232,6 +247,32 @@ async def evaluate_with_rubric(
         evidence=evidence,
         judgements=judgements,
         dropped_items=dropped or [],
+    )
+
+
+def _scope_span(
+    item: RubricItem, evidence: Evidence, text: str, limit: int = 800
+) -> EvidenceSpan | None:
+    """数量类要求（"至少 3 处/5 例"）：把所在章节正文补成一条证据片段。
+
+    只看一句引文时，判定器会把"写了 5 例"读成"只写了 1 例"，一律判部分达标。
+    补上整节正文后，数量够不够由判定器自己数，不引入"按关键词计数"的规则误判。
+    """
+    if not _QUANTITY.search(item.desc or "") or not evidence.section:
+        return None
+    body = split_sections(text).get(evidence.section)
+    if not body:
+        return None
+    block = body.strip()[:limit]
+    if not block or block == evidence.evidence_quote:
+        return None
+    if text.find(block) < 0:
+        # 片段必须能在原文里逐字定位，否则宁可不要（不能给验证环节制造假引文）
+        return None
+    return EvidenceSpan(
+        quote=block,
+        location=f"章节「{evidence.section}」正文",
+        coverage=evidence.coverage,
     )
 
 
