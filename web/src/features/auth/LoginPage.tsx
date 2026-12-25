@@ -52,7 +52,7 @@ export default function LoginPage() {
       })
       writeSession({ token: data.token, user: data.username, role })
       if (role === 'teacher') {
-        // 教师端本批次仍是旧页面，先整页跳转；T8 迁完后改走 SPA 路由
+        // 整页跳转交给服务端决定新旧教师端：PRECHECK_WEB=next 时返回新前端，否则仍是旧页
         window.location.assign('/teacher')
       } else {
         navigate('/app', { replace: true })

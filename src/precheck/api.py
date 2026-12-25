@@ -86,6 +86,17 @@ async def _llm_request_middleware(request, call_next):
     finally:
         if token is not None:
             reset_config(token)
+# 教师端新前端：灰度开关打开时接管 /teacher。
+# 必须注册在 include_router 之前 —— 新版 FastAPI 会把整个子路由包成一个匹配项，
+# 子路由里的旧 /teacher 一旦先被匹配到，后面再注册也覆盖不了。
+# 旧页仍在 assignment_api 里，不设 PRECHECK_WEB=next 或删掉构建产物即可原样回退。
+if HAS_WEB and os.environ.get("PRECHECK_WEB") == "next":
+
+    @app.get("/teacher", include_in_schema=False)
+    def teacher_spa() -> FileResponse:
+        return FileResponse(WEB_DIST / "index.html")
+
+
 app.include_router(assignment_router)  # 第二条能力线：作业要求检查（/assignment）
 
 

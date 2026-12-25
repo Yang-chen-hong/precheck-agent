@@ -12,6 +12,7 @@ const NewCheckPage = lazy(() => import('./features/checks/NewCheckPage'))
 const CheckHistoryPage = lazy(() => import('./features/checks/CheckHistoryPage'))
 const ReportPage = lazy(() => import('./features/reports/ReportPage'))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage'))
+const TeacherPage = lazy(() => import('./features/teacher/TeacherPage'))
 const UiGallery = lazy(() => import('./dev/UiGallery'))
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -75,6 +76,16 @@ export default function App() {
             element={
               <RequireAuth>
                 <SettingsPage />
+              </RequireAuth>
+            }
+          />
+
+          {/* 教师端独立布局，不复用学生 AppShell；旧 /teacher 页面仍可通过灰度开关回退 */}
+          <Route
+            path="/teacher"
+            element={
+              <RequireAuth>
+                <TeacherPage />
               </RequireAuth>
             }
           />
