@@ -1,12 +1,116 @@
-/* 设计令牌（T2 会补全尺度、语义色与浅色主题；这里只放壳需要的底色） */
+/* 设计令牌 —— 全站唯一来源（T2）
+   暗色为默认，浅色由 <html data-theme="light"> 切换。
+   变量名沿用旧版（--bg/--panel/--line/--fg/--dim/--accent），便于之后整体搬迁。
+   规则：只允许一个强调色；状态色只表达状态；组件里禁止内联 style。 */
+
 :root {
+  color-scheme: dark;
+
+  /* 背景与面板 */
   --bg: #0a0b0e;
   --bg2: #0d0f13;
   --panel: #12151a;
-  --line: rgba(255, 255, 255, 0.07);
+  --panel2: #171b21;
+
+  /* 文本：正文 / 次要 / 弱 */
   --fg: #e9ebef;
   --dim: #98a0aa;
+  --weak: #6b7280;
+
+  /* 边框与分隔 */
+  --line: rgba(255, 255, 255, 0.07);
+  --line2: rgba(255, 255, 255, 0.14);
+
+  /* 品牌强调（全站唯一） */
   --accent: #e2b44b;
+  --accent-fg: #16130a;
+  --accent-soft: rgba(226, 180, 75, 0.12);
+
+  /* 语义色：只表达状态，不做装饰 */
+  --danger: #f0645f;
+  --danger-soft: rgba(240, 100, 95, 0.12);
+  --success: #4fc79b;
+  --success-soft: rgba(79, 199, 155, 0.12);
+  --info: #6fb6df;
+  --info-soft: rgba(111, 182, 223, 0.12);
+
+  /* 层级阴影 */
+  --elev1: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --elev-pop: 0 16px 48px rgba(0, 0, 0, 0.48);
+  /* 浮层遮罩 */
+  --scrim: rgba(0, 0, 0, 0.62);
+
+  /* 字阶 28/20/16/14/13/12/11，行高 1.45/1.6/1.75 三档 */
+  --fs-h1: 28px;
+  --lh-h1: 1.3;
+  --fs-h2: 20px;
+  --lh-h2: 1.45;
+  --fs-h3: 16px;
+  --lh-h3: 1.5;
+  --fs-body: 14px;
+  --lh-body: 1.6;
+  --fs-sm: 13px;
+  --lh-sm: 1.6;
+  --fs-xs: 12px;
+  --lh-xs: 1.5;
+  --fs-xxs: 11px;
+  --lh-xxs: 1.45;
+
+  /* 间距：4 的倍数；圆角：控件 8 / 卡片 12 / 面板 16 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+  --r-ctl: 8px;
+  --r-card: 12px;
+  --r-panel: 16px;
+
+  /* 栅格（断点 1440 / 1280 / 1100 / 900 / 640 由 Tailwind 提供） */
+  --rail: 240px;
+  --rail-min: 64px;
+  --content: 1200px;
+  --form: 720px;
+
+  /* 动效 120–220ms */
+  --dur: 160ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  --font-ui: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-code: "JetBrains Mono", "SF Mono", Consolas, "Cascadia Mono", monospace;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #f7f7f4;
+  --bg2: #f2f2ee;
+  --panel: #ffffff;
+  --panel2: #f2f2ee;
+
+  --fg: #15181c;
+  --dim: #5b626c;
+  --weak: #8b9099;
+
+  --line: rgba(22, 24, 28, 0.09);
+  --line2: rgba(22, 24, 28, 0.18);
+
+  --accent: #8a6212;
+  --accent-fg: #fffdf7;
+  --accent-soft: rgba(138, 98, 18, 0.1);
+
+  --danger: #c0433e;
+  --danger-soft: rgba(192, 67, 62, 0.1);
+  --success: #1e7a5a;
+  --success-soft: rgba(30, 122, 90, 0.1);
+  --info: #1c6a8c;
+  --info-soft: rgba(28, 106, 140, 0.1);
+
+  --elev1: 0 1px 2px rgba(22, 24, 28, 0.06);
+  --elev-pop: 0 16px 48px rgba(22, 24, 28, 0.16);
+  --scrim: rgba(22, 24, 28, 0.35);
 }
 
 html,
@@ -19,6 +123,34 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 14px/1.7 "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

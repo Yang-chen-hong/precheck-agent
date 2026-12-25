@@ -1,0 +1,110 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+/* 令牌 → Tailwind 主题（同源）：组件里只写 bg-panel / text-dim / rounded-card 这类语义类名。
+   变量前缀不同名，避免 @theme inline 自引用。 */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg2: var(--bg2);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel2);
+  --color-fg: var(--fg);
+  --color-dim: var(--dim);
+  --color-weak: var(--weak);
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-scrim: var(--scrim);
+
+  --radius-ctl: var(--r-ctl);
+  --radius-card: var(--r-card);
+  --radius-panel: var(--r-panel);
+
+  --text-h1: var(--fs-h1);
+  --text-h1--line-height: var(--lh-h1);
+  --text-h2: var(--fs-h2);
+  --text-h2--line-height: var(--lh-h2);
+  --text-h3: var(--fs-h3);
+  --text-h3--line-height: var(--lh-h3);
+  --text-body: var(--fs-body);
+  --text-body--line-height: var(--lh-body);
+  --text-sm: var(--fs-sm);
+  --text-sm--line-height: var(--lh-sm);
+  --text-xs: var(--fs-xs);
+  --text-xs--line-height: var(--lh-xs);
+  --text-xxs: var(--fs-xxs);
+  --text-xxs--line-height: var(--lh-xxs);
+
+  --shadow-1: var(--elev1);
+  --shadow-pop: var(--elev-pop);
+  --ease-soft: var(--ease);
+
+  --font-sans: var(--font-ui);
+  --font-mono: var(--font-code);
+}
+
+/* 浮层动效：120–220ms ease，reduced-motion 时由 tokens.css 统一关停 */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@layer components {
+  .anim-fade {
+    animation: fade-in var(--dur) var(--ease) both;
+  }
+  .anim-pop {
+    animation: pop-in var(--dur) var(--ease) both;
+  }
+  .anim-slide-left {
+    animation: slide-left var(--dur) var(--ease) both;
+  }
+  .anim-slide-right {
+    animation: slide-right var(--dur) var(--ease) both;
+  }
+}
