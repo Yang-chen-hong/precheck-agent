@@ -5,6 +5,7 @@ import { PageHeader } from '../../components/layout/PageHeader'
 import { deleteSession, listSessions, type SessionBrief } from '../../api/checks'
 import { CheckTaskList } from './CheckTaskList'
 import { NewCheckCard } from './NewCheckCard'
+import { ProgressTimeline } from './ProgressTimeline'
 import { useCheckRunner } from './useCheckRunner'
 
 export default function WorkbenchPage() {
@@ -64,6 +65,8 @@ export default function WorkbenchPage() {
       />
 
       <NewCheckCard busy={job?.status === 'running'} onStart={start} />
+
+      {job && <ProgressTimeline job={job} onRetry={retry} />}
 
       <Card>
         <CardHeader>

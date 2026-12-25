@@ -19,6 +19,7 @@ import secrets
 import tempfile
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
@@ -507,37 +508,54 @@ def api_password(p: PasswordIn, authorization: str | None = Header(None)) -> dic
     return {"ok": True, "token": _issue_token(user), "username": user}
 
 
-@app.post("/api/check")
-def api_check(
-    file: UploadFile = File(...),
-    route: str = Form("fast"),
-    deep: bool = Form(False),
-    thread_id: str = Form(""),
-    user: str = Depends(current_user),
-) -> dict:
-    """上传一个提交包做预检。
-
-    - route=off/safe/fast：自适应路由策略（见 precheck.router）
-    - deep=false（默认）：只跑确定性层，秒回；deep=true 才调用 LLM 判语义
-    - thread_id：传了就把这次结果追加到该对话，不传则新建一个对话
-    """
-    if not (file.filename or "").lower().endswith(".zip"):
+def _validate_check_input(filename: str | None, route: str) -> None:
+    """上传前的入参校验：流式与非流式共用，保证 400 在建立流之前返回。"""
+    if not (filename or "").lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="只接受 .zip 提交包")
     if route not in {"off", "safe", "fast"}:
         raise HTTPException(status_code=400, detail="route 只能是 off / safe / fast")
 
+
+def _sse(obj: dict) -> str:
+    """SSE 帧：data + JSON + 两个换行。"""
+    return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+
+def _check_steps(
+    *,
+    upload_bytes: bytes,
+    filename: str,
+    route: str,
+    deep: bool,
+    thread_id: str,
+    user: str,
+) -> Iterator[dict]:
+    """一次检查的全过程：阶段边界 yield 事件，最后 yield {"done": True, "result": {...}}。
+
+    /api/check 只取最后结果，/api/check/stream 把事件直接推给前端——检查逻辑只有这一份。
+    """
     with tempfile.TemporaryDirectory(prefix="precheck-api-") as tmp:
+        yield {"stage": "parse", "status": "start", "detail": "解包并扫描提交包"}
         zip_path = Path(tmp) / "submission.zip"
-        zip_path.write_bytes(_read_upload(file))
+        zip_path.write_bytes(upload_bytes)
         try:
             findings, meta = scan_zip(zip_path)
         except Exception as exc:  # noqa: BLE001 - 坏 zip 是常见输入，返回 400 而不是 500
             raise HTTPException(status_code=400, detail=f"解包/扫描失败：{type(exc).__name__}: {exc}") from exc
+        yield {"stage": "parse", "status": "done", "detail": f"扫描完成，{len(findings)} 条规则有结论"}
 
+        yield {"stage": "requirements", "status": "start", "detail": "判定任务适用性"}
         decision = decide(findings, route) if route != "off" else None
         verdicts: list[dict] = []
         ran_llm = False
+        req_detail = decision.reason if decision is not None else "route=off，跳过适用性判断"
+        yield {"stage": "requirements", "status": "done", "detail": req_detail}
 
+        yield {
+            "stage": "evidence",
+            "status": "start",
+            "detail": "调用模型做语义判定" if deep else "只跑确定性规则层",
+        }
         if deep and (decision is None or decision.run_llm):
             try:
                 verdicts = _run_agent(zip_path)
@@ -547,7 +565,11 @@ def api_check(
                     detail=f"语义层不可用：{type(exc).__name__}: {exc}（可先用 deep=false 只跑规则层）",
                 ) from exc
             ran_llm = True
+            yield {"stage": "evidence", "status": "done", "detail": f"语义层返回 {len(verdicts)} 条判定"}
+        else:
+            yield {"stage": "evidence", "status": "done", "detail": "未调用模型"}
 
+        yield {"stage": "judge", "status": "start", "detail": "生成报告并保存原文快照"}
         if decision is not None and not decision.run_llm:
             note = decision.reason
         elif ran_llm:
@@ -559,12 +581,12 @@ def api_check(
         rid = uuid.uuid4().hex[:12]
         markdown = render_markdown(
             findings, meta,
-            zip_name=file.filename or "submission.zip",
+            zip_name=filename,
             semantic_notes=verdicts,
             semantic_total=semantic_total,
         )
         REPORT_DIR.mkdir(exist_ok=True)
-        _write_report(rid, markdown, owner=user, name=file.filename or "submission.zip")
+        _write_report(rid, markdown, owner=user, name=filename)
 
         # 建会话：后续追问都基于这一份结果，避免重复解包
         stats = stats_of(findings)
@@ -600,7 +622,7 @@ def api_check(
             tid = uuid.uuid4().hex[:12]
             thread = {
                 "created_at": time.time(),
-                "title": file.filename or "submission.zip",
+                "title": filename,
                 "messages": [],
             }
         else:
@@ -630,7 +652,7 @@ def api_check(
 
         pkg = build_session(
             items, stats, ran_llm,
-            zip_name=file.filename or "submission.zip",
+            zip_name=filename,
             route_note=note,
         )
         pkg["report_id"] = rid
@@ -642,32 +664,117 @@ def api_check(
         thread.update(pkg)
         thread["report_id"] = rid
         thread["updated_at"] = time.time()
-        thread["title"] = file.filename or "submission.zip"
-        thread["messages"].append({"role": "me", "text": "📦 " + (file.filename or "submission.zip")})
+        thread["title"] = filename
+        thread["messages"].append({"role": "me", "text": "📦 " + (filename)})
         thread["messages"].append({"role": "result", "data": {
             "stats": stats, "findings": items, "verdicts": verdicts,
             "ran_llm": ran_llm, "report_url": f"/api/report/{rid}",
-            "zip": file.filename or "submission.zip", "delta": delta,
+            "zip": filename, "delta": delta,
         }})
 
         session_id = tid
         _cache_put(user, tid, thread)
         _persist_session(user, tid, thread)
 
-    return {
-        "report_id": rid,
-        "report_url": f"/api/report/{rid}",
-        "verdicts": verdicts,
-        "route": route,
-        "route_note": note,
-        "ran_llm": ran_llm,
-        "session_id": session_id,
-        "thread_id": session_id,
-        "stats": stats,
-        "findings": items,
-        "zip": file.filename or "submission.zip",
-        "delta": delta,
-    }
+        yield {"stage": "judge", "status": "done", "detail": f"报告 {rid} 已生成"}
+        yield {
+            "done": True,
+            "result": {
+                "report_id": rid,
+                "report_url": f"/api/report/{rid}",
+                "verdicts": verdicts,
+                "route": route,
+                "route_note": note,
+                "ran_llm": ran_llm,
+                "session_id": session_id,
+                "thread_id": session_id,
+                "stats": stats,
+                "findings": items,
+                "zip": filename,
+                "delta": delta,
+            },
+        }
+
+
+@app.post("/api/check")
+def api_check(
+    file: UploadFile = File(...),
+    route: str = Form("fast"),
+    deep: bool = Form(False),
+    thread_id: str = Form(""),
+    user: str = Depends(current_user),
+) -> dict:
+    """上传一个提交包做预检。
+
+    - route=off/safe/fast：自适应路由策略（见 precheck.router）
+    - deep=false（默认）：只跑确定性层，秒回；deep=true 才调用 LLM 判语义
+    - thread_id：传了就把这次结果追加到该对话，不传则新建一个对话
+    """
+    _validate_check_input(file.filename, route)
+    result: dict | None = None
+    for event in _check_steps(
+        upload_bytes=_read_upload(file),
+        filename=file.filename or "submission.zip",
+        route=route,
+        deep=deep,
+        thread_id=thread_id,
+        user=user,
+    ):
+        if event.get("done"):
+            result = event["result"]
+    if result is None:
+        raise HTTPException(status_code=500, detail="检查流程没有返回结果")
+    return result
+
+
+@app.post("/api/check/stream")
+def api_check_stream(
+    file: UploadFile = File(...),
+    route: str = Form("fast"),
+    deep: bool = Form(False),
+    thread_id: str = Form(""),
+    user: str = Depends(current_user),
+) -> StreamingResponse:
+    """同一份检查逻辑的 SSE 版本：阶段事件 + 最终 done。
+
+    事件：{stage: parse|requirements|evidence|judge, status: start|done, detail}
+    结束：{done: true, report_id, report_url, session_id, stats, ran_llm, route_note}
+    失败：{error: {status, detail}}，前端据此显示原因与重试入口。
+    """
+    _validate_check_input(file.filename, route)
+    upload_bytes = _read_upload(file)
+    filename = file.filename or "submission.zip"
+    headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+    def gen():
+        try:
+            for event in _check_steps(
+                upload_bytes=upload_bytes,
+                filename=filename,
+                route=route,
+                deep=deep,
+                thread_id=thread_id,
+                user=user,
+            ):
+                if not event.get("done"):
+                    yield _sse(event)
+                    continue
+                result = event["result"]
+                yield _sse({
+                    "done": True,
+                    "report_id": result["report_id"],
+                    "report_url": result["report_url"],
+                    "session_id": result["session_id"],
+                    "stats": result["stats"],
+                    "ran_llm": result["ran_llm"],
+                    "route_note": result["route_note"],
+                })
+        except HTTPException as exc:
+            yield _sse({"error": {"status": exc.status_code, "detail": exc.detail}})
+        except Exception as exc:  # noqa: BLE001 - 流里只能以事件报错
+            yield _sse({"error": {"status": 500, "detail": f"{type(exc).__name__}: {exc}"}})
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers=headers)
 
 
 class ChatIn(BaseModel):

@@ -29,8 +29,8 @@ traces/*.jsonl
 bench/cases/*.zip
 bench/results/
 
-# 本地产物
-reports/
+# 本地产物（只忽略仓库根目录的 reports/，不要误伤 web/src/features/reports）
+/reports/
 .pytest_cache/
 
 # OS
@@ -45,8 +45,8 @@ desktop.ini
 ~\$*
 
 # Runtime data (账号与会话，含个人信息，不入库)
-reports/
-users/
+/reports/
+/users/
 
 *.log
 teacher_data/
