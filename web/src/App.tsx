@@ -8,6 +8,9 @@ import { readSession } from './lib/auth'
 const PortalPage = lazy(() => import('./features/portal/PortalPage'))
 const LoginPage = lazy(() => import('./features/auth/LoginPage'))
 const WorkbenchPage = lazy(() => import('./features/checks/WorkbenchPage'))
+const NewCheckPage = lazy(() => import('./features/checks/NewCheckPage'))
+const CheckHistoryPage = lazy(() => import('./features/checks/CheckHistoryPage'))
+const ReportPage = lazy(() => import('./features/reports/ReportPage'))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage'))
 const UiGallery = lazy(() => import('./dev/UiGallery'))
 
@@ -59,9 +62,9 @@ export default function App() {
             }
           >
             <Route index element={<WorkbenchPage />} />
-            <Route path="new" element={<Soon title="新建检查" desc="上传提交包、选择模式并开始检查。" />} />
-            <Route path="checks" element={<Soon title="检查历史" desc="所有检查任务与状态。" />} />
-            <Route path="checks/:id" element={<Soon title="检查报告" desc="要求导航、判定理由与原文三栏。" />} />
+            <Route path="new" element={<NewCheckPage />} />
+            <Route path="checks" element={<CheckHistoryPage />} />
+            <Route path="checks/:id" element={<ReportPage />} />
             <Route path="materials" element={<Soon title="资料库" desc="按课程聚合的学习资料与笔记。" />} />
             <Route path="schedule" element={<Soon title="课表" desc="本周课程安排。" />} />
             <Route path="mistakes" element={<Soon title="错题复盘" desc="从报告里沉淀下来的问题清单。" />} />
