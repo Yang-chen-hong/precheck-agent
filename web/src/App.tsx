@@ -1,50 +1,86 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import UiGallery from './dev/UiGallery'
+import AppShell from './components/layout/AppShell'
+import { PageHeader } from './components/layout/PageHeader'
+import { Button, Empty, SkeletonCard } from './components/ui'
+import { readSession } from './lib/auth'
 
-/** 占位首页：只验证同源后端可达。T3 会把它换成真正的门户与工作台外壳。 */
-function Scaffold() {
-  const [health, setHealth] = useState('检测中…')
+const PortalPage = lazy(() => import('./features/portal/PortalPage'))
+const LoginPage = lazy(() => import('./features/auth/LoginPage'))
+const WorkbenchPage = lazy(() => import('./features/checks/WorkbenchPage'))
+const UiGallery = lazy(() => import('./dev/UiGallery'))
 
-  useEffect(() => {
-    fetch('/healthz')
-      .then((r) => r.json())
-      .then((d: { status: string; version: string }) => setHealth(`${d.status} · v${d.version}`))
-      .catch(() => setHealth('后端不可达'))
-  }, [])
+function RequireAuth({ children }: { children: ReactNode }) {
+  return readSession() ? <>{children}</> : <Navigate to="/login" replace />
+}
 
+/** 占位页：本批次不实现，但路由先立住，避免导航点了 404。 */
+function Soon({ title, desc }: { title: string; desc: string }) {
   return (
-    <main className="mx-auto flex min-h-full max-w-[720px] flex-col justify-center gap-4 px-6">
-      <p className="text-xxs font-semibold uppercase tracking-[0.16em] text-accent">Frontend 2.0</p>
-      <h1 className="text-h1 font-semibold tracking-tight">Precheck Agent · 新前端脚手架</h1>
-      <p className="text-sm text-dim">
-        React + TypeScript + Vite 已挂在 <code className="font-mono text-fg">/app</code>。旧页面仍在{' '}
-        <code className="font-mono text-fg">/</code>，随时可回退。
-      </p>
-      <dl className="grid grid-cols-[96px_1fr] gap-y-2 border-t border-line pt-4 text-sm">
-        <dt className="text-dim">后端</dt>
-        <dd data-testid="health">{health}</dd>
-        <dt className="text-dim">构建基址</dt>
-        <dd>/app/</dd>
-        <dt className="text-dim">组件总览</dt>
-        <dd>
-          <a className="text-accent underline underline-offset-4" href="/app/dev/ui">
-            /app/dev/ui
-          </a>
-        </dd>
-      </dl>
-    </main>
+    <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6">
+      <PageHeader title={title} desc={desc} />
+      <Empty
+        title="这一页还没排到"
+        desc="按报告的执行顺序，它在后续批次里落地；入口先占位，点开不会 404。"
+        action={
+          <Button variant="secondary" disabled>
+            建设中
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
+function Loading() {
+  return (
+    <div className="flex min-h-full items-center justify-center px-6">
+      <SkeletonCard className="w-full max-w-[420px]" />
+    </div>
   )
 }
 
 export default function App() {
   return (
-    <BrowserRouter basename="/app">
-      <Routes>
-        <Route path="/" element={<Scaffold />} />
-        <Route path="/dev/ui" element={<UiGallery />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+    <BrowserRouter>
+      <Suspense fallback={<Loading />}>
+        <Routes>
+          <Route path="/" element={<PortalPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dev/ui" element={<UiGallery />} />
+
+          <Route
+            path="/app"
+            element={
+              <RequireAuth>
+                <AppShell />
+              </RequireAuth>
+            }
+          >
+            <Route index element={<WorkbenchPage />} />
+            <Route path="new" element={<Soon title="新建检查" desc="上传提交包、选择模式并开始检查。" />} />
+            <Route path="checks" element={<Soon title="检查历史" desc="所有检查任务与状态。" />} />
+            <Route path="checks/:id" element={<Soon title="检查报告" desc="要求导航、判定理由与原文三栏。" />} />
+            <Route path="materials" element={<Soon title="资料库" desc="按课程聚合的学习资料与笔记。" />} />
+            <Route path="schedule" element={<Soon title="课表" desc="本周课程安排。" />} />
+            <Route path="mistakes" element={<Soon title="错题复盘" desc="从报告里沉淀下来的问题清单。" />} />
+          </Route>
+
+          <Route
+            path="/settings"
+            element={
+              <RequireAuth>
+                <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 py-10">
+                  <PageHeader title="设置" desc="个人资料、AI 模型、通知与安全。" />
+                  <Empty title="设置中心待接入" desc="模型配置会在 T7 从工作台收进这里。" />
+                </div>
+              </RequireAuth>
+            }
+          />
+
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   )
 }

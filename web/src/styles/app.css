@@ -28,9 +28,11 @@
   --radius-card: var(--r-card);
   --radius-panel: var(--r-panel);
 
+  /* display 仅用于门户首屏，不进应用内页面 */
+  --text-display: var(--fs-display);
+  --text-display--line-height: var(--lh-display);
   --text-h1: var(--fs-h1);
-  --text-h1--line-height: var(--lh-h1);
-  --text-h2: var(--fs-h2);
+  --text-h1--line-height: var(--lh-h1);  --text-h2: var(--fs-h2);
   --text-h2--line-height: var(--lh-h2);
   --text-h3: var(--fs-h3);
   --text-h3--line-height: var(--lh-h3);

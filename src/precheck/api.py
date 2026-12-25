@@ -64,6 +64,14 @@ if HAS_WEB:
         """SPA 兜底：/app/* 全部交给前端路由，刷新子路由不会 404。"""
         return FileResponse(WEB_DIST / "index.html")
 
+    if os.environ.get("PRECHECK_WEB") == "next":
+        # 门户在根路径下只多两个入口；其余根路径（/teacher、/static、/api）保持原样。
+        @app.get("/login", include_in_schema=False)
+        @app.get("/settings", include_in_schema=False)
+        @app.get("/settings/{path:path}", include_in_schema=False)
+        def web_shell(path: str = "") -> FileResponse:
+            return FileResponse(WEB_DIST / "index.html")
+
 
 @app.middleware("http")
 async def _llm_request_middleware(request, call_next):
