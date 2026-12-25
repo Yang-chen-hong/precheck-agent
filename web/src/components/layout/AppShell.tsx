@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { Button, Sheet } from '../ui'
 import { api } from '../../api/client'
 import { clearSession, readSession } from '../../lib/auth'
+import { providerLabel, readLlm } from '../../lib/llm'
 import { cn } from '../../lib/cn'
 
 const groups = [
@@ -63,6 +64,7 @@ export default function AppShell() {
   const navigate = useNavigate()
   const [collapsed, setCollapsed] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
+  const llm = readLlm()
 
   async function logout() {
     try {
@@ -113,13 +115,22 @@ export default function AppShell() {
             ☰
           </Button>
           <span className="text-sm font-medium text-fg">{session?.user ?? '未登录'}</span>
-          <div className="ml-auto flex items-center gap-1">
-            <Button size="sm" variant="ghost" onClick={() => navigate('/settings')}>
-              设置
-            </Button>
-            <Button size="sm" variant="ghost" onClick={logout}>
-              退出
-            </Button>
+          <div className="ml-auto flex items-center gap-3">
+            <div className="hidden items-center gap-2 rounded-full border border-line px-2.5 py-1 sm:flex">
+              <span className={cn('size-1.5 rounded-full', llm.key ? 'bg-success' : 'bg-weak')} />
+              <span className="text-xxs text-dim">AI 服务</span>
+              <span className="text-xxs text-fg">
+                {llm.key ? `${providerLabel(llm.base)} · ${llm.model}` : '服务端默认'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button size="sm" variant="ghost" onClick={() => navigate('/settings')}>
+                设置
+              </Button>
+              <Button size="sm" variant="ghost" onClick={logout}>
+                退出
+              </Button>
+            </div>
           </div>
         </header>
         <main className="min-w-0 flex-1 px-4 py-6 md:px-8">

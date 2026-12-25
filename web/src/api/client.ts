@@ -16,6 +16,8 @@ type Options = {
   form?: FormData
   /** 默认带 Authorization；登录/注册显式置 false */
   auth?: boolean
+  /** 额外请求头，例如用户模型配置的 X-LLM-* */
+  headers?: Record<string, string>
   signal?: AbortSignal
 }
 
@@ -24,7 +26,7 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
   const { json, form, auth = true, signal } = options
   const method = options.method ?? (json !== undefined || form ? 'POST' : 'GET')
 
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...options.headers }
   const session = auth ? readSession() : null
   if (session) headers.Authorization = `Bearer ${session.token}`
 
@@ -42,8 +44,10 @@ export async function api<T>(path: string, options: Options = {}): Promise<T> {
     let message = `请求失败（HTTP ${response.status}）`
     try {
       const data: unknown = await response.json()
-      if (data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string') {
-        message = data.detail
+      if (data && typeof data === 'object') {
+        // 多数接口用 {detail}，模型测试等用 {ok:false, error}
+        if ('detail' in data && typeof data.detail === 'string') message = data.detail
+        else if ('error' in data && typeof data.error === 'string') message = data.error
       }
     } catch {
       // 错误体不是 JSON 时保留 HTTP 状态文案

@@ -1825,7 +1825,7 @@ html[data-theme="light"] .rep-src mark{background:rgba(138,98,18,.24)}
           <input id="lp" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password">
           <div class="lerr" id="lerr"></div>
           <button class="lbtn" id="lgo">登录</button>
-          <div class="lhint">首次使用请先注册。账号只保存在本机服务，不上传第三方。</div>
+          <div class="lhint">首次使用请先注册。密码经 PBKDF2 加盐哈希保存，服务端不存明文。</div>
         </div>
         <div class="lp-trust">登录后进入工作台 · 未登录不能查看任何检查记录</div>
       </div>
@@ -1954,7 +1954,7 @@ html[data-theme="light"] .rep-src mark{background:rgba(138,98,18,.24)}
           <p>把提交包拖到这里，或点下面的按钮选择文件</p>
           <div class="nc-acts">
             <button class="lb" id="homePick" style="background:var(--accent);color:#0A0B0E;border:0;font-weight:650;padding:10px 18px">选择文件并开始检查</button>
-            <label class="nc-deep"><input type="checkbox" id="homeDeep"> 深入检查（AI 读正文，约 7 秒）</label>
+            <label class="nc-deep"><input type="checkbox" id="homeDeep"> 深入检查（AI 读正文，需在设置里配置模型）</label>
           </div>
           <div class="nc-hint">支持 .zip 提交包（内含 PDF / DOCX / 源码 / 图片）</div>
         </div>
@@ -1998,7 +1998,7 @@ html[data-theme="light"] .rep-src mark{background:rgba(138,98,18,.24)}
             <button class="send" id="send">发送</button>
           </div>
           <div class="meta-row">
-            <label><input type="checkbox" id="deep"> 深入检查（让 AI 读报告正文，约 7 秒）</label>
+            <label><input type="checkbox" id="deep"> 深入检查（让 AI 读报告正文，需在设置里配置模型）</label>
             <span class="fname" id="fname"></span>
           </div>
         </div>
@@ -2115,7 +2115,7 @@ html[data-theme="light"] .rep-src mark{background:rgba(138,98,18,.24)}
         </select>
       </div>
     </div>
-    <div class="dhint">到点会弹系统通知（首次使用请点允许）。手机想看提醒：同一 WiFi 下用手机打开本机 IP 的 8000 端口并允许通知。</div>
+    <div class="dhint">到点会弹系统通知（首次使用请点允许）。提醒只保存在这台浏览器。</div>
   </aside>
 
   <!-- 错题本：自动收集每次检查未通过的规则 -->
@@ -3268,7 +3268,7 @@ function renderHome(){
   const box = $('homeRecent');
   if (!box) return;
   if (!convs.length){
-    box.innerHTML = '<div class="empty2">还没有检查记录。<br>把 .zip 提交包拖进上面的区域，第一次检查大约 7 秒。</div>';
+    box.innerHTML = '<div class="empty2">还没有检查记录。<br>把 .zip 提交包拖进上面的区域开始第一次检查。</div>';
     return;
   }
   box.innerHTML = convs.slice(0, 5).map(c => {

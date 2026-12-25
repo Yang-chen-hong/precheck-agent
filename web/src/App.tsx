@@ -8,6 +8,7 @@ import { readSession } from './lib/auth'
 const PortalPage = lazy(() => import('./features/portal/PortalPage'))
 const LoginPage = lazy(() => import('./features/auth/LoginPage'))
 const WorkbenchPage = lazy(() => import('./features/checks/WorkbenchPage'))
+const SettingsPage = lazy(() => import('./features/settings/SettingsPage'))
 const UiGallery = lazy(() => import('./dev/UiGallery'))
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -70,10 +71,7 @@ export default function App() {
             path="/settings"
             element={
               <RequireAuth>
-                <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6 px-6 py-10">
-                  <PageHeader title="设置" desc="个人资料、AI 模型、通知与安全。" />
-                  <Empty title="设置中心待接入" desc="模型配置会在 T7 从工作台收进这里。" />
-                </div>
+                <SettingsPage />
               </RequireAuth>
             }
           />
